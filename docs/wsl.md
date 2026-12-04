@@ -24,21 +24,32 @@ Si la commande est bloquée par une stratégie de l'entreprise, passer par le
 support IT (fonctionnalités Windows « Sous-système Windows pour Linux » et
 « Plateforme de machine virtuelle »).
 
-## 2. Windows — réseau « mirrored »
+## 2. Windows — réseau « mirrored » et pas d'arrêt automatique
 
 Fichier `%USERPROFILE%\.wslconfig` :
 
 ```ini
+[general]
+instanceIdleTimeout=-1
+
 [wsl2]
 networkingMode=mirrored
+vmIdleTimeout=-1
 ```
 
 Puis `wsl --shutdown` et rouvrir Ubuntu. Contrôle depuis Ubuntu :
 `wslinfo --networking-mode` → `mirrored`.
 
-Sans ce mode, `127.0.0.1` dans WSL ne désigne pas Windows : le gateway serait
-injoignable et `http://localhost:3000` ne serait pas forcément ouvert côté
-Windows.
+- `networkingMode=mirrored` : sans lui, `127.0.0.1` dans WSL ne désigne pas
+  Windows — le gateway serait injoignable et `http://localhost:3000` ne serait
+  pas forcément ouvert côté Windows.
+- `instanceIdleTimeout` / `vmIdleTimeout = -1` : par défaut, WSL **arrête la
+  distribution** peu après la fermeture du dernier terminal Ubuntu, même si
+  Docker y tourne → Pi-Web reçoit un `SIGTERM` et s'arrête.
+
+WSL ne démarre pas tout seul à l'ouverture de session Windows : après un
+redémarrage du PC, ouvrir Ubuntu une fois (ou lancer `wsl -d Ubuntu-24.04 -- true`)
+suffit — le conteneur repart grâce à `restart: unless-stopped`.
 
 ## 3. Ubuntu — préparation automatique
 
@@ -102,3 +113,7 @@ avec `*`, l'API serait ouverte sans authentification à tout le réseau
 | Gateway injoignable depuis WSL | AiGateway lancé côté Windows ? `wslinfo --networking-mode` = `mirrored` ? |
 | `http://localhost:3000` ne répond pas sous Windows | conteneur démarré ? (`docker ps`) ; mode mirrored actif ? |
 | `bash\r: not found` au démarrage du conteneur | build lancé depuis `/mnt/c` : utiliser le clone `~/Pi-web` |
+| Pi-Web s'arrête seul (`SIGTERM` dans `docker logs`), Ubuntu « Stopped » | arrêt sur inactivité de WSL : `instanceIdleTimeout=-1` / `vmIdleTimeout=-1` (étape 2) |
+| Gateway en `502` depuis Ubuntu, page « McAfee Web Gateway » | proxy hérité de Windows sans exception locale : `NO_PROXY` (ajouté à `~/.bashrc` par le script) |
+| `[cbm] … ancestry component validation failed (errno 17)` | dossiers de données pas en root : `sudo chown -R root:root ~/pi-web/pi-*` puis `docker restart pi-web` |
+| Conteneur absent après `docker stop` + redémarrage | `unless-stopped` ne relance pas un arrêt manuel : `docker start pi-web` |

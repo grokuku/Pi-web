@@ -92,8 +92,20 @@ fi
 
 # ── 2. Dossiers de données (volumes du compose WSL) ───────────────────
 step "Dossiers de données : $PI_WEB_HOME"
-mkdir -p "$PI_WEB_HOME"/{pi-data,pi-projects,pi-sessions,pi-appdata,pi-unipi}
-ok "pi-data, pi-projects, pi-sessions, pi-appdata, pi-unipi"
+# Propriétaire ROOT obligatoire (comme les dossiers créés par Docker sur
+# Unraid) : le conteneur tourne en root et CBM refuse un cache dont un
+# ancêtre appartient à un autre utilisateur (« ancestry component validation
+# failed (errno 17) » → indexation impossible). sudo seulement si nécessaire.
+mkdir -p "$PI_WEB_HOME"   # dossier parent : reste à l'utilisateur
+for d in pi-data pi-projects pi-sessions pi-appdata pi-unipi; do
+  p="$PI_WEB_HOME/$d"
+  if [ ! -d "$p" ]; then
+    sudo install -d -m 755 -o root -g root "$p"
+  elif [ "$(stat -c %u "$p")" != "0" ]; then
+    sudo chown -R root:root "$p"
+  fi
+done
+ok "pi-data, pi-projects, pi-sessions, pi-appdata, pi-unipi (propriétaire root)"
 
 # ── 3. Clone Linux du dépôt ───────────────────────────────────────────
 # On ne construit PAS depuis /mnt/c : la copie Windows est en CRLF
