@@ -76,7 +76,11 @@ else
   sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   ok "Installé : $(docker --version)"
 fi
-sudo systemctl enable --now docker >/dev/null 2>&1 || true
+# sudo seulement si nécessaire : une relance sur une install déjà prête ne
+# demande pas de mot de passe.
+if ! systemctl is-enabled --quiet docker 2>/dev/null || ! systemctl is-active --quiet docker; then
+  sudo systemctl enable --now docker >/dev/null 2>&1 || true
+fi
 systemctl is-active --quiet docker && ok "Démon Docker actif" || die "Le démon Docker ne démarre pas (journalctl -u docker)."
 
 if id -nG "$USER" | grep -qw docker; then
@@ -107,10 +111,34 @@ else
   warn "Dépôt source introuvable ($PI_WEB_SRC) : cloner Pi-Web manuellement dans $PI_WEB_REPO."
 fi
 
-# ── 4. Gateway LLM ────────────────────────────────────────────────────
+# ── 4. Proxy d'entreprise ─────────────────────────────────────────────
+# WSL reprend le proxy HTTP de Windows (HTTP_PROXY…) SANS exception pour la
+# boucle locale : les appels à 127.0.0.1:4000 partent alors vers le proxy,
+# qui répond 502 (mesuré : Skyhigh « 502 cannotconnect »). On ajoute donc
+# localhost à NO_PROXY dans ~/.bashrc (bloc unique, ajouté une seule fois).
+step "Proxy HTTP"
+if [ -n "${HTTP_PROXY:-${http_proxy:-${HTTPS_PROXY:-${https_proxy:-}}}}" ]; then
+  if grep -qs '# >>> pi-web no_proxy >>>' "$HOME/.bashrc"; then
+    ok "NO_PROXY déjà configuré dans ~/.bashrc"
+  else
+    cat >> "$HOME/.bashrc" <<'EOF'
+# >>> pi-web no_proxy >>>
+# La boucle locale (gateway LLM, Pi-Web) ne doit jamais passer par le proxy.
+export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost,127.0.0.1,::1"
+export no_proxy="$NO_PROXY"
+# <<< pi-web no_proxy <<<
+EOF
+    ok "NO_PROXY ajouté à ~/.bashrc (rouvrir le terminal pour l'appliquer)"
+  fi
+else
+  ok "Aucun proxy détecté"
+fi
+
+# ── 5. Gateway LLM ────────────────────────────────────────────────────
+# --noproxy : test DIRECT, indépendant de l'état de NO_PROXY dans ce shell.
 step "Gateway LLM : $GATEWAY_URL"
-if curl -fsS -m 5 "$GATEWAY_URL/health" >/dev/null 2>&1; then
-  n=$(curl -fsS -m 10 "$GATEWAY_URL/v1/models" 2>/dev/null | grep -o '"id"' | wc -l || true)
+if curl --noproxy '*' -fsS -m 5 "$GATEWAY_URL/health" >/dev/null 2>&1; then
+  n=$(curl --noproxy '*' -fsS -m 10 "$GATEWAY_URL/v1/models" 2>/dev/null | grep -o '"id"' | wc -l || true)
   ok "Joignable (${n:-?} modèles listés)"
 else
   warn "Injoignable : AiGateway lancé côté Windows ? réseau mirrored actif ?"
