@@ -1,0 +1,30 @@
+{
+  "$comment": "GÉNÉRÉ par frontend/scripts/generate-holaf-checksums.mjs — empreintes pinnées des briques holaf-lib vendorisées (ne pas éditer à la main).",
+  "bricks": {
+    "viewport": {
+      "file": "holaf-viewport.js",
+      "version": "0.1.3",
+      "sha256": "abe5eb4f403ec9f73b7803a541fd5e41164a754698b0ecf85c08d49fafc7457f"
+    },
+    "toast": {
+      "file": "holaf-toast.js",
+      "version": "0.8.0",
+      "sha256": "54b625a50164ff8c9749bb568db31ba720fe043a362cd6c93afd1f2f4d3a486a"
+    },
+    "icons": {
+      "file": "holaf-icons.js",
+      "version": "0.1.7",
+      "sha256": "3fc7c3c504d1ec1cd59bf7111cb99d6282cf01d20f1d8bce430a247921373af8"
+    },
+    "tokens": {
+      "file": "holaf-tokens.js",
+      "version": "0.6.0",
+      "sha256": "bb03b44afd57bc3e0076045e2c73bb289dda2a930d107de6e2bf582569f9b345"
+    },
+    "charts": {
+      "file": "holaf-charts.js",
+      "version": "0.5.0",
+      "sha256": "dd9c8bc3765b944160a13d7194e03b7c8974f93055350eb28a672b8ef3d954c1"
+    }
+  }
+}

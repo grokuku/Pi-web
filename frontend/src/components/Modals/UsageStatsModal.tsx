@@ -1,34 +1,19 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { HolafIcon } from "../icons/HolafIcon";
-import { Bar, Pie, Line } from "react-chartjs-2";
+// ── Graphiques : brique HolafCharts (holaf-lib 0.5.0) ───────────────────────
+// chart.js / react-chartjs-2 ont été RETIRÉS du projet (étape ②) : ce composant
+// n'en importe plus rien depuis la migration vers la brique.
+// La brique rend du SVG natif : barres empilées (`barsStacked`), courbes
+// (`lines`), camembert (`pie`), avec légende HTML, infobulle au survol et
+// graduations formatées par `format`.
 import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  LineElement,
-  PointElement,
-  ArcElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-} from "chart.js";
+  HolafCharts,
+  type HolafChartHandle,
+  type HolafChartOptions,
+  type HolafChartType,
+} from "../../vendor/holaf/holaf-charts.js";
 import { useTranslation } from "../../i18n";
 import { ModalDialog } from "../common/ModalDialog";
-
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  LineElement,
-  PointElement,
-  ArcElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-);
 
 interface UsageBucket {
   key: string;
@@ -51,9 +36,58 @@ type Period = "today" | "week" | "month" | "all";
 type GroupBy = "hour" | "day" | "model";
 type ChartType = "bar" | "line" | "pie";
 
-const COLORS = {
-  input: "#4ade80",  // green
-  output: "#60a5fa", // blue
+// Palette historique du camembert (autant de parts que de modèles) : passée
+// telle quelle à la brique via `colors` (couleur CSS brute = utilisée à
+// l'identique), ce qui garde les parts reconnaissables d'une version à l'autre.
+const PIE_PALETTE = [
+  "#4ade80", "#60a5fa", "#fbbf24", "#f87171", "#a78bfa",
+  "#34d399", "#fb923c", "#22d3ee", "#e879f9",
+];
+
+// Surcharges de tons de la brique (`--hc-*`, mécanisme prévu par la brique pour
+// l'hôte) : « entrée » = vert d'accent, « sortie » = bleu d'info, pris dans les
+// TOKENS du thème → le tracé suit le mode sombre/clair, ce que les hex figés ne
+// faisaient pas.
+const CHART_TONE_VARS = {
+  "--hc-ok": "var(--accent)",
+  "--hc-accent": "var(--info)",
+} as React.CSSProperties;
+
+// Hauteur du repère en UNITÉS viewBox (le SVG est width:100% / height:auto :
+// la hauteur rendue suit la largeur du conteneur, ~350 px dans la modale).
+const CHART_HEIGHT = 320;
+// Intervalles de l'axe Y : 7 intervalles = 8 graduations, comme l'ancien graphe.
+const CHART_TICKS = 7;
+// Taille de texte en PIXELS RÉELS (brique ≥ 0.1.1 ; 11 px est la valeur recommandée).
+const CHART_FONT_SIZE_PX = 11;
+
+// Hauteur BORNÉE du conteneur, appliquée au SEUL camembert (voir plus bas).
+// En légende latérale la brique borne la colonne à `max-height: 100%` du
+// conteneur : cette limite ne se résout QUE si le conteneur a une hauteur
+// définie. Ici le conteneur est dans une zone à hauteur automatique (la modale
+// défile globalement), donc `max-height: 100%` valait « pas de limite » : avec
+// 40 parts la colonne montait à ~770 px, grandissait le conteneur, écrasait le
+// <svg> et repoussait les totaux et le tableau ~430 px sous le pli. Avec une
+// hauteur explicite, `max-height: 100%` + `overflow-y: auto` prennent effet et
+// la colonne défile SUR PLACE. `clamp()` garde le bloc raisonnable sur un
+// écran bas et ne le laisse pas grandir sur un écran haut.
+const PIE_HOST_HEIGHT = "clamp(300px, 40vh, 380px)";
+
+// Constructeur de la brique pour chaque type de graphique, et type de handle
+// correspondant (sert à détecter un changement de type ⇒ destroy + création).
+const CHART_FACTORY: Record<
+  ChartType,
+  (el: HTMLElement, options: HolafChartOptions) => HolafChartHandle
+> = {
+  bar: (el, o) => HolafCharts.barsStacked(el, o),
+  line: (el, o) => HolafCharts.lines(el, o),
+  pie: (el, o) => HolafCharts.pie(el, o),
+};
+
+const BRIQUE_TYPE: Record<ChartType, HolafChartType> = {
+  bar: "bars",
+  line: "lines",
+  pie: "pie",
 };
 
 // Adaptateurs : la table CHART_TYPES référence des composants (tous issus de
@@ -101,97 +135,90 @@ function getGroupByForPeriod(period: Period, groupBy: GroupBy): GroupBy {
   return groupBy;
 }
 
-// ── Chart data builders ──────────────────────────────
+// ── Spécifications passées à la brique ───────────────
 
-function buildBarOrLineData(buckets: UsageBucket[], chartType: ChartType, t: (k: string) => string) {
+type TFunction = (key: string) => string;
+
+/** Options communes aux trois vues (format K/M, taille de texte, infobulle). */
+function commonOptions(): HolafChartOptions {
+  return {
+    format: formatTokens,
+    ticks: CHART_TICKS,
+    height: CHART_HEIGHT,
+    fontSizePx: CHART_FONT_SIZE_PX,
+    // Infobulle au survol ET au clavier (brique ≥ 0.3.0). La brique préfixe
+    // elle-même chaque ligne par le nom de série (et, au camembert, par le
+    // libellé de la part + son pourcentage) : `format` ne renvoie donc QUE le
+    // nombre, sinon « Entrée: …: … » serait affiché deux fois.
+    tooltip: true,
+  };
+}
+
+function buildSpec(
+  chartType: ChartType,
+  buckets: UsageBucket[],
+  t: TFunction,
+): HolafChartOptions {
   const labels = buckets.map((b) => b.label);
-  const totals = buckets.map((b) => b.inputTokens + b.outputTokens);
 
   if (chartType === "bar") {
+    // Barres empilées entrée/sortie — même empilement que `stack: "tokens"`.
     return {
+      ...commonOptions(),
       labels,
-      datasets: [
-        { label: t('usage.input'), data: buckets.map((b) => b.inputTokens), backgroundColor: COLORS.input, stack: "tokens" },
-        { label: t('usage.output'), data: buckets.map((b) => b.outputTokens), backgroundColor: COLORS.output, stack: "tokens" },
+      series: [
+        { name: t('usage.input'), tone: "ok", values: buckets.map((b) => b.inputTokens) },
+        { name: t('usage.output'), tone: "accent", values: buckets.map((b) => b.outputTokens) },
       ],
+      legend: { position: "top" },
     };
   }
-  // line
-  return {
-    labels,
-    datasets: [
-      {
-        label: t('usage.totalTokens'),
-        data: totals,
-        borderColor: COLORS.input,
-        backgroundColor: "rgba(74, 222, 128, 0.15)",
-        fill: true,
-        tension: 0.3,
-        pointRadius: 3,
-        pointHoverRadius: 6,
-      },
-    ],
-  };
-}
 
-function buildPieData(buckets: UsageBucket[]) {
-  // Aggregate by label so we don't end up with 50 slices
-  const agg: Record<string, number> = {};
-  for (const b of buckets) {
-    agg[b.label] = (agg[b.label] || 0) + b.inputTokens + b.outputTokens;
-  }
-  const labels = Object.keys(agg);
-  const data = Object.values(agg);
-  // Cycle through a few distinct colors for slices
-  const palette = ["#4ade80", "#60a5fa", "#fbbf24", "#f87171", "#a78bfa", "#34d399", "#fb923c", "#22d3ee", "#e879f9"];
-  const backgroundColor = labels.map((_, i) => palette[i % palette.length]);
-  return {
-    labels,
-    datasets: [{ data, backgroundColor, borderColor: "#0a0a0a", borderWidth: 2 }],
-  };
-}
-
-const baseChartOptions = {
-  responsive: true,
-  maintainAspectRatio: false,
-  plugins: {
-    legend: { labels: { color: "#a0a0a0", font: { size: 11 } } },
-    tooltip: {
-      backgroundColor: "#0a0a0a",
-      borderColor: "#4ade80",
-      borderWidth: 1,
-      titleColor: "#4ade80",
-      bodyColor: "#e0e0e0",
-      padding: 10,
-      callbacks: {
-        label: (ctx: any) => {
-          const v = ctx.parsed.y ?? ctx.parsed;
-          return `${ctx.dataset.label || ctx.label}: ${formatTokens(v)}`;
+  if (chartType === "line") {
+    // Courbe des jetons TOTAUX (une seule série, comme l'ancien `Line`) :
+    // `area` + `points` + `smooth` (brique ≥ 0.5.0) reproduisent le rendu de
+    // l'ex-chart.js — aire à 15 % (`area: true`), marqueurs de rayon 3
+    // (`points: true`, espacés automatiquement au-delà de 60 points : 187
+    // points ⇒ un marqueur sur 4) et courbe lissée (`smooth: true`, tension
+    // 0,4). Les TROIS options n'agissent que sur le tracé : ni la légende, ni
+    // les graduations, ni les valeurs ne changent.
+    return {
+      ...commonOptions(),
+      labels,
+      series: [
+        {
+          name: t('usage.totalTokens'),
+          tone: "ok",
+          values: buckets.map((b) => b.inputTokens + b.outputTokens),
         },
-      },
-    },
-  },
-  scales: {
-    x: { ticks: { color: "#808080", font: { size: 10 } }, grid: { color: "rgba(128,128,128,0.08)" } },
-    y: { ticks: { color: "#808080", font: { size: 10 }, callback: (v: any) => formatTokens(v) }, grid: { color: "rgba(128,128,128,0.08)" } },
-  },
-};
+      ],
+      legend: { position: "top" },
+      area: true,
+      points: true,
+      smooth: true,
+    };
+  }
 
-const pieOptions = {
-  responsive: true,
-  maintainAspectRatio: false,
-  plugins: {
-    legend: { position: "right" as const, labels: { color: "#a0a0a0", font: { size: 11 } } },
-    tooltip: {
-      backgroundColor: "#0a0a0a",
-      borderColor: "#4ade80",
-      borderWidth: 1,
-      titleColor: "#4ade80",
-      bodyColor: "#e0e0e0",
-      padding: 10,
-    },
-  },
-};
+  // Camembert : agrégation par libellé (un modèle = une part) comme avant.
+  const agg = new Map<string, number>();
+  for (const b of buckets) {
+    agg.set(b.label, (agg.get(b.label) ?? 0) + b.inputTokens + b.outputTokens);
+  }
+  const pieLabels = [...agg.keys()];
+  const pieValues = [...agg.values()];
+  return {
+    ...commonOptions(),
+    labels: pieLabels,
+    values: pieValues,
+    colors: pieLabels.map((_, i) => PIE_PALETTE[i % PIE_PALETTE.length]),
+    // Légende en COLONNE à droite du disque (brique ≥ 0.5.0) : les libellés
+    // longs et nombreux ne prennent plus la place du disque, et c'est la
+    // colonne seule qui défile. La police reste en px réels (11) : la brique
+    // convertit `fontSizePx` sur la largeur du <svg>, pas du conteneur.
+    legend: { position: "right" },
+    donut: false,
+  };
+}
 
 // ── Main Modal ─────────────────────────────────────────
 
@@ -219,13 +246,56 @@ export function UsageStatsModal({ onClose }: { onClose: () => void }) {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
-  const bars = data?.buckets || [];
+  // Tableau STABLE (l'API renvoie un nouveau tableau à chaque `data`) : sans
+  // cela la spécification serait recalculée à chaque rendu et `update()`
+  // serait appelé pour rien.
+  const bars = useMemo(() => data?.buckets ?? [], [data]);
   const hasData = bars.length > 0;
 
-  const chartData = useMemo(() => {
-    if (!hasData) return null;
-    return chartType === "pie" ? buildPieData(bars) : buildBarOrLineData(bars, chartType, t);
-  }, [bars, chartType, hasData]);
+  const spec = useMemo(
+    () => (hasData ? buildSpec(chartType, bars, t) : null),
+    [bars, chartType, hasData, t],
+  );
+
+  // ── Cycle de vie de la brique ──
+  // Une seule instance vivante : créée au montage (ou quand le TYPE change,
+  // seule situation où le constructeur diffère), mise à jour en place par
+  // `update()` dès que les données ou un filtre changent (aucune recréation,
+  // donc aucun clignotement), détruite au démontage (observateur interne et
+  // panneau d'infobulle compris).
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<HolafChartHandle | null>(null);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !spec) return;
+    const expected = BRIQUE_TYPE[chartType];
+    if (!handleRef.current || handleRef.current.type !== expected) {
+      handleRef.current?.destroy();
+      handleRef.current = CHART_FACTORY[chartType](host, spec);
+    } else {
+      handleRef.current.update(spec);
+    }
+  }, [spec, chartType]);
+
+  useEffect(() => () => {
+    handleRef.current?.destroy();
+    handleRef.current = null;
+  }, []);
+
+  // Le camembert seul reçoit la hauteur bornée : en barres/courbe le conteneur
+  // garde sa hauteur naturelle (le <svg> du repère, ~350 px) — rien ne doit
+  // rétrécir dans ces deux vues.
+  // Le <svg> du camembert est ensuite étiré à la hauteur du cadre (`h-full`) :
+  // son ratio (1000 × 320) le laisserait sinon collé en haut avec une bande
+  // vide sous le disque. `preserveAspectRatio="xMidYMid meet"` de la brique
+  // recentre alors le disque verticalement SANS le déformer — c'est une règle
+  // de l'HÔTE sur le conteneur, pas une retouche de la brique.
+  const isPie = chartType === "pie";
+  const hostStyle = useMemo<React.CSSProperties>(
+    () => (isPie ? { ...CHART_TONE_VARS, height: PIE_HOST_HEIGHT } : CHART_TONE_VARS),
+    [isPie],
+  );
 
   return (
     <ModalDialog id="usage-stats" onClose={onClose}>
@@ -329,12 +399,14 @@ export function UsageStatsModal({ onClose }: { onClose: () => void }) {
             </div>
           ) : (
             <>
-              {/* Chart */}
-              <div style={{ height: "380px" }}>
-                {chartType === "bar" && <Bar data={chartData!} options={baseChartOptions as any} />}
-                {chartType === "line" && <Line data={chartData!} options={baseChartOptions as any} />}
-                {chartType === "pie" && <Pie data={chartData!} options={pieOptions as any} />}
-              </div>
+              {/* Chart — la brique dessine dans ce conteneur (le seul nœud
+                  qu'elle gère : <svg> + légende HTML + panneau d'infobulle). */}
+              <div
+                ref={hostRef}
+                style={hostStyle}
+                className={isPie ? "[&>svg]:h-full" : undefined}
+                data-testid="usage-chart"
+              />
 
               {/* Totals */}
               <div className="flex flex-wrap gap-4 mt-4 pt-2 border-t border-hacker-border/50 text-xs">
