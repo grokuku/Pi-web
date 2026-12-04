@@ -51,6 +51,6 @@ Le gateway tourne côté Windows. Deux options :
 Penser à exclure l'adresse du gateway d'un éventuel proxy HTTP d'entreprise
 (`NO_PROXY=localhost,127.0.0.1`).
 
-Installation complète sous Windows (WSL + Docker Engine, sans Docker
-Desktop) : `docs/wsl.md`. Pi-Web reste exécuté **dans Docker** (le code suppose
-les chemins du conteneur : `/app`, `/projects`, `entrypoint.sh`).
+Déploiement de l'image Pi-Web publiée sous Windows/WSL2 : `docs/wsl.md`. Pi-Web
+reste exécuté **dans Docker** (le code suppose les chemins du conteneur :
+`/app`, `/projects`, `entrypoint.sh`).
