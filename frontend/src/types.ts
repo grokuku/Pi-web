@@ -402,6 +402,8 @@ export interface DiscoveredModel {
   family?: string;
   /** Detected from provider API – takes precedence over heuristics */
   contextWindow?: number;
+  /** Plafond de tokens en sortie déclaré par le provider (`max_completion_tokens`). */
+  maxTokens?: number;
   reasoning?: boolean;
   vision?: boolean;
   /** Niveaux de réflexion supportés / défaut (Ollama /api/show → objet `thinking`). */

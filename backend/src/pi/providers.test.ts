@@ -128,6 +128,15 @@ describe("PROVIDER_PRESETS (cohérence des presets)", () => {
     }
   });
 
+  it("utilise les identifiants d'API RÉELLEMENT enregistrés par le SDK Pi", () => {
+    // Régression : "anthropic" / "google" n'existent pas dans le SDK (≥ 0.87)
+    // → « No API provider registered for api: anthropic » à chaque requête.
+    expect(PROVIDER_PRESETS.ollama.apiType).toBe("openai-completions");
+    expect(PROVIDER_PRESETS["openai-compatible"].apiType).toBe("openai-completions");
+    expect(PROVIDER_PRESETS.anthropic.apiType).toBe("anthropic-messages");
+    expect(PROVIDER_PRESETS.google.apiType).toBe("google-generative-ai");
+  });
+
   it("seul ollama fonctionne sans clé API", () => {
     expect(PROVIDER_PRESETS.ollama.requiresApiKey).toBe(false);
     expect(PROVIDER_PRESETS["openai-compatible"].requiresApiKey).toBe(true);
@@ -254,6 +263,33 @@ describe("applyOpenAiCapabilities", () => {
     applyOpenAiCapabilities(model, { id: "m" });
     expect(model.reasoning).toBeUndefined();
     expect(model.reasoningLevels).toBeUndefined();
+    expect(model.maxTokens).toBeUndefined();
+  });
+  it("entrée de gateway d'entreprise (forme AiGateway) → contexte, sortie max, reasoning, vision", () => {
+    // Forme MESURÉE sur GET http://127.0.0.1:4000/v1/models (AiGateway 0.30).
+    const model: DiscoveredModel = { id: "azr-gpt-6-luna", name: "x" };
+    applyOpenAiCapabilities(model, {
+      id: "azr-gpt-6-luna",
+      display_name: "Azure GPT 6 Luna",
+      context_length: 1050000,
+      max_completion_tokens: 128000,
+      input_modalities: ["text", "image"],
+      capabilities: { tools: true, vision: true, reasoning: true },
+    });
+    expect(model.contextWindow).toBe(1050000);
+    expect(model.maxTokens).toBe(128000);
+    expect(model.reasoning).toBe(true);
+    expect(model.vision).toBe(true);
+  });
+  it("capabilities.reasoning=false déclaré → reasoning false (pas d'heuristique)", () => {
+    const model: DiscoveredModel = { id: "tnc-minimax-m3", name: "x" };
+    applyOpenAiCapabilities(model, { id: "tnc-minimax-m3", capabilities: { reasoning: false } });
+    expect(model.reasoning).toBe(false);
+  });
+  it("ne remplace pas un maxTokens déjà détecté", () => {
+    const model: DiscoveredModel = { id: "m", name: "x", maxTokens: 8192 };
+    applyOpenAiCapabilities(model, { id: "m", max_completion_tokens: 128000 });
+    expect(model.maxTokens).toBe(8192);
   });
 });
 

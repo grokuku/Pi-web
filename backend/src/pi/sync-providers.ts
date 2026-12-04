@@ -1,23 +1,14 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import path from "path";
 import os from "os";
-import type { ProviderConfig, ProviderType } from "./providers.js";
+import type { ProviderConfig } from "./providers.js";
 import type { RegisteredModel, ModelLibrary } from "./model-library.js";
-import { inferContextWindow, ollamaCompatOptions, reasoningLevelMapForModel } from "./providers.js";
+import { inferContextWindow, ollamaCompatOptions, reasoningLevelMapForModel, PROVIDER_PRESETS } from "./providers.js";
 import { resolveModelCapability } from "./model-library.js";
 import { resolveProviderApiKey } from "./provider-auth.js";
 
 const MODELS_JSON_PATH = path.join(os.homedir(), ".pi", "agent", "models.json");
 const DATA_DIR = path.join(process.cwd(), ".data");
-
-// ── Provider type → Pi API type mapping ──────────────
-
-const API_TYPE_MAP: Record<ProviderType, string> = {
-  ollama: "openai-completions",
-  "openai-compatible": "openai-completions",
-  anthropic: "anthropic",
-  google: "google",
-};
 
 // ── Write models.json for Pi SDK ──────────────────────
 
@@ -52,7 +43,9 @@ export async function writeModelsJson(
     // TOUS les types (helper partagé provider-auth.ts, même convention que
     // session.ts et harness-orchestrator) : les serveurs locaux ignorent la clé.
     const apiKey = resolveProviderApiKey(provider.apiKey);
-    const apiType = API_TYPE_MAP[provider.type] || "openai-completions";
+    // Identifiant d'API du SDK Pi (ex. "anthropic-messages") : source unique
+    // PROVIDER_PRESETS (providers.ts), plus de table recopiée ici.
+    const apiType = preset.apiType;
 
     const piProvider: any = {
       baseUrl: provider.baseUrl || preset.defaultBaseUrl,
@@ -176,19 +169,6 @@ export async function writeModelsJson(
 
 // ── Helper ─────────────────────────────────────────────
 
-interface ProviderPreset {
-  defaultBaseUrl: string;
-  requiresApiKey: boolean;
-  apiType: string;
-}
-
-const PRESETS: Record<string, ProviderPreset> = {
-  ollama: { defaultBaseUrl: "http://localhost:11434/v1", requiresApiKey: false, apiType: "openai-completions" },
-  "openai-compatible": { defaultBaseUrl: "https://api.openai.com/v1", requiresApiKey: true, apiType: "openai-completions" },
-  anthropic: { defaultBaseUrl: "https://api.anthropic.com", requiresApiKey: true, apiType: "anthropic" },
-  google: { defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta", requiresApiKey: true, apiType: "google" },
-};
-
-function getProviderPreset(type: string): ProviderPreset {
-  return PRESETS[type] || PRESETS["openai-compatible"];
+function getProviderPreset(type: string): (typeof PROVIDER_PRESETS)[keyof typeof PROVIDER_PRESETS] {
+  return PROVIDER_PRESETS[type as keyof typeof PROVIDER_PRESETS] || PROVIDER_PRESETS["openai-compatible"];
 }

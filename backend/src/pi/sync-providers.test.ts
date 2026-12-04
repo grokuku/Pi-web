@@ -178,6 +178,26 @@ describe("writeModelsJson — sentinelle apiKey sur tous les types", () => {
   });
 });
 
+// ── writeModelsJson — identifiant d'API du SDK par type ──
+
+describe("writeModelsJson — champ `api` = identifiant enregistré par le SDK", () => {
+  // Régression : "anthropic" / "google" étaient écrits tels quels → le SDK
+  // répondait « No API provider registered for api: anthropic ».
+  it.each([
+    ["anthropic", "claude-sonnet-5-5", "anthropic-messages"],
+    ["google", "gemini-3-1-pro", "google-generative-ai"],
+    ["openai-compatible", "gpt-6-luna", "openai-completions"],
+    ["ollama", "qwen3:8b", "openai-completions"],
+  ] as const)("type %s (%s) → api %s", async (type, modelId, expectedApi) => {
+    const provider = makeProvider({ id: `provider_${type}`, type, apiKey: "k" });
+    const library = makeLibrary([makeModel({ id: `m_${type}`, providerId: `provider_${type}`, modelId })]);
+
+    await writeModelsJson([provider], library);
+
+    expect(writtenProvider(`provider_${type}`).api).toBe(expectedApi);
+  });
+});
+
 // ── writeModelsJson — compat Ollama (rôle `developer` → 400) ──
 
 describe("writeModelsJson — compat Ollama (rôle `developer` refusé)", () => {

@@ -50,6 +50,8 @@ export interface DiscoveredModel {
   family?: string;         // model family (e.g., "llama", "gemma")
   /** Detected from provider API – takes precedence over heuristics */
   contextWindow?: number;  // real context window in tokens (from model_info)
+  /** Plafond de tokens en sortie déclaré par le provider (`max_completion_tokens`…). */
+  maxTokens?: number;
   reasoning?: boolean;     // real reasoning support
   vision?: boolean;        // real vision support
   /** Niveaux de réflexion supportés / défaut (Ollama /api/show → objet `thinking`). */
@@ -91,13 +93,15 @@ export const PROVIDER_PRESETS: Record<ProviderType, {
   anthropic: {
     defaultBaseUrl: "https://api.anthropic.com",
     requiresApiKey: true,
-    apiType: "anthropic",
+    // Identifiants d'API enregistrés par le SDK Pi (≥ 0.87) : "anthropic" et
+    // "google" n'existent pas → « No API provider registered for api ».
+    apiType: "anthropic-messages",
     description: "Anthropic Claude API",
   },
   google: {
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
     requiresApiKey: true,
-    apiType: "google",
+    apiType: "google-generative-ai",
     description: "Google Gemini API",
   },
 };
@@ -504,9 +508,20 @@ export function applyOpenAiCapabilities(model: DiscoveredModel, entry: Record<st
     if (def) model.reasoningDefault = def;
   }
   if (parseSupportedParameters(entry.supported_parameters)?.reasoning) model.reasoning = true;
+  // Forme objet `capabilities: { reasoning: true }` (gateways d'entreprise type
+  // AiGateway / LiteLLM) : capacité déclarée explicitement.
+  const caps = entry.capabilities;
+  if (caps && typeof caps === "object" && !Array.isArray(caps)) {
+    const rawReasoning = (caps as Record<string, unknown>).reasoning;
+    if (typeof rawReasoning === "boolean") model.reasoning = rawReasoning;
+  }
   if (!model.contextWindow) {
     const cw = entry.context_window ?? entry.context_length ?? entry.max_context_length;
     if (typeof cw === "number" && cw > 0) model.contextWindow = cw;
+  }
+  if (!model.maxTokens) {
+    const mt = entry.max_completion_tokens ?? entry.max_output_tokens;
+    if (typeof mt === "number" && mt > 0) model.maxTokens = mt;
   }
   // Capacité de vision AUTORITAIRE : `capabilities.vision` (Switchy, Ollama…) ou
   // `input_modalities`. Elle remplace l'heuristique de nom, qui rate les noms
@@ -1156,7 +1171,8 @@ export async function testProviderConnection(provider: ProviderConfig): Promise<
 
       models = rawModels.map((m: any) => ({
         id: m.id || m.model || m.name || m.digest || "",
-        name: m.name || m.id || m.model || "",
+        // `display_name` : nom lisible exposé par certains gateways (AiGateway…).
+        name: m.display_name || m.name || m.id || m.model || "",
         size: m.size || m.details?.size || undefined,
         quantization: m.details?.quantization_level || m.quantization || undefined,
         family: m.details?.family || m.family || undefined,

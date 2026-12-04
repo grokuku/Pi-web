@@ -436,6 +436,9 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
   const [selectedConfigured, setSelectedConfigured] = useState<Set<string>>(new Set());
   const [scanning, setScanning] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
+  // Ajout manuel par identifiant (provider cible + id saisi)
+  const [manualProviderId, setManualProviderId] = useState("");
+  const [manualModelId, setManualModelId] = useState("");
   // Inline edit state for model properties (contextWindow, maxTokens, capability overrides)
   const [editingModelId, setEditingModelId] = useState<string | null>(null);
   const [editCtx, setEditCtx] = useState("");
@@ -572,6 +575,7 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
         if (dm) {
           const updates: Partial<RegisteredModel> = {};
           if (dm.contextWindow && dm.contextWindow !== model.contextWindow) updates.contextWindow = dm.contextWindow;
+          if (dm.maxTokens && dm.maxTokens !== model.maxTokens) updates.maxTokens = dm.maxTokens;
           if (dm.vision !== undefined && dm.vision !== model.vision) updates.vision = dm.vision;
           if (dm.reasoning !== undefined && dm.reasoning !== model.reasoning) updates.reasoning = dm.reasoning;
           // Niveaux de réflexion supportés (Ollama /api/show → objet `thinking`) :
@@ -627,7 +631,8 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
         vision: dm?.vision ?? inferVision(modelId),
         audio: (dm as any)?.audio ?? false,
         contextWindow: dm?.contextWindow || inferContextWindow(modelId),
-        maxTokens: 16384,
+        // Plafond de sortie déclaré par le provider, sinon défaut historique.
+        maxTokens: dm?.maxTokens || 16384,
         // Pas de thinkingLevel par défaut : « défaut » = niveau de réflexion du
         // mode. Évite de figer un niveau (ex. "medium") que le provider ne déclare
         // pas forcément (voir thinkingLevelsForModel).
@@ -642,6 +647,35 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
     }
     await onAdd(models);
     setSelectedAvailable(new Set());
+  };
+
+  // Ajout manuel d'un modèle par identifiant (non listé par GET /models du provider)
+  // Provider cible effectif : repli sur le premier si la sélection a disparu.
+  const manualTargetId = providers.some(p => p.id === manualProviderId) ? manualProviderId : (providers[0]?.id || "");
+  const handleManualAdd = async () => {
+    const modelId = manualModelId.trim();
+    const provId = manualTargetId;
+    if (!modelId || !provId) return;
+    if (configuredCompositeIds.has(compKey(provId, modelId))) {
+      setError(t('modelLibrary.manualAddDuplicate', modelId));
+      return;
+    }
+    setError("");
+    await onAdd([{
+      providerId: provId,
+      modelId,
+      name: modelId,
+      isDefault: false,
+      reasoning: inferReasoning(modelId),
+      vision: inferVision(modelId),
+      audio: false,
+      contextWindow: inferContextWindow(modelId),
+      maxTokens: 16384,
+      visionOverride: "auto",
+      audioOverride: "auto",
+      reasoningOverride: "auto",
+    }]);
+    setManualModelId("");
   };
 
   // Move selected configured → remove
@@ -939,6 +973,34 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
           </div>
         </div>
       </div>
+
+      {/* Ajout manuel par identifiant : pour les modèles servis par le provider
+          mais absents de son GET /models (ex. Claude derrière un gateway
+          d'entreprise). Capacités par heuristique de nom, modifiables ensuite. */}
+      {providers.length > 0 && (
+        <div className="flex items-center gap-1.5">
+          <span className="text-[0.6875rem] text-hacker-text-dim shrink-0">{t('modelLibrary.manualAdd')}:</span>
+          <select
+            value={manualTargetId}
+            onChange={e => setManualProviderId(e.target.value)}
+            className="bg-hacker-bg border border-hacker-border px-1.5 py-1 text-[0.6875rem] text-hacker-text-bright focus:outline-none focus:border-hacker-accent"
+          >
+            {providers.map(p => <option key={p.id} value={p.id}>{p.name || p.type}</option>)}
+          </select>
+          <input
+            type="text"
+            value={manualModelId}
+            onChange={e => setManualModelId(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter") handleManualAdd(); }}
+            placeholder={t('modelLibrary.manualAddPlaceholder')}
+            className="flex-1 min-w-0 bg-hacker-bg border border-hacker-border px-2 py-1 text-[0.6875rem] text-hacker-text-bright focus:outline-none focus:border-hacker-accent"
+          />
+          <button onClick={handleManualAdd} disabled={!manualModelId.trim()}
+            className="btn-hacker text-[0.6875rem] px-2 py-1 disabled:opacity-30">
+            {t('modelLibrary.manualAddButton')}
+          </button>
+        </div>
+      )}
 
       {/* Set default hint */}
       {library.models.length > 0 && (
