@@ -1,16 +1,13 @@
 services:
   pi-web:
-    # Image PRÉCONSTRUITE et publiée par GitHub Actions (`.github/workflows/
-    # release.yml` → `:<version>` + `:latest`) : rien n'est construit sur le
-    # serveur, `docker compose pull` suffit. Épinglage reproductible :
-    #   PI_WEB_IMAGE=ghcr.io/grokuku/pi-web:0.2.1 docker compose up -d
-    # Build de développement local :
-    #   docker build -t pi-web:dev . && PI_WEB_IMAGE=pi-web:dev docker compose up -d
-    # ⚠ Aucune release n'a encore été publiée : `:latest` et `:<version>`
-    # n'existent pas sur le registre, seuls `:test` et `:sha-<7>` (CI sur main)
-    # sont disponibles → `PI_WEB_IMAGE=ghcr.io/grokuku/pi-web:test` en attendant.
-    # Le réseau externe doit exister : `docker network create dockercustom`.
-    image: ${PI_WEB_IMAGE:-ghcr.io/grokuku/pi-web:latest}
+    # Image PRÉCONSTRUITE publiée par GitHub Actions — jamais construite sur le serveur.
+    # Défaut ACTUEL `:test` = dernière CI de `main` (.github/workflows/ci.yml) ; il BOUGE
+    # à chaque push (non reproductible) → figer : PI_WEB_IMAGE=ghcr.io/grokuku/pi-web:sha-1021300
+    # `:latest` / `:<version>` apparaîtront après une release (release.yml, dispatch manuel) :
+    # PI_WEB_IMAGE=ghcr.io/grokuku/pi-web:latest
+    # Build local : docker build -t pi-web:dev . && PI_WEB_IMAGE=pi-web:dev docker compose up -d
+    # Réseau externe requis : docker network create dockercustom
+    image: ${PI_WEB_IMAGE:-ghcr.io/grokuku/pi-web:test}
     container_name: pi-web
     ports:
       # ⚠ SEC-I04 : publié sur TOUTES les interfaces. Pour n'exposer qu'en local

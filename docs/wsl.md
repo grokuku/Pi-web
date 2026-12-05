@@ -99,7 +99,7 @@ build local a disparu avec le build).
 # pi-web-wsl.yml
 services:
   pi-web:
-    image: ghcr.io/grokuku/pi-web:latest
+    image: ghcr.io/grokuku/pi-web:test
     container_name: pi-web
     # `host` + WSL « mirrored » : 127.0.0.1 = loopback Windows, le gateway
     # (port 4000) est donc joignable sans règle de pare-feu. En bridge,
@@ -128,7 +128,9 @@ docker compose -f pi-web-wsl.yml up -d
 
 Ouvrir **http://localhost:3000**. Mise à jour : `docker compose -f pi-web-wsl.yml
 pull && docker compose -f pi-web-wsl.yml up -d` (aucun `git pull`, aucun
-`--build`).
+`--build`). Le tag du snippet est le défaut `:test` (dernière CI de `main`, qui
+bouge à chaque push) : pour figer, épingler `ghcr.io/grokuku/pi-web:sha-<7>` —
+`:latest` n'apparaîtra qu'après une release.
 
 Origines explicites : en mode host Pi-Web écoute sur toutes les interfaces ; avec
 `*`, l'API serait ouverte sans authentification à tout le réseau (SEC-I04). Sous

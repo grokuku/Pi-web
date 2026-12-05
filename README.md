@@ -30,8 +30,7 @@ Pi-Web wraps Pi in a browser UI with multi-project support, persistent sessions,
 ## Quick start with Docker
 
 The image `ghcr.io/grokuku/pi-web` is **built and published by GitHub Actions**
-(`.github/workflows/release.yml` → `:<version>` + `:latest`) — nothing is built on
-your server, you only pull it.
+(`.github/workflows/ci.yml`) — nothing is built on your server, you only pull it.
 
 ```bash
 git clone https://github.com/grokuku/Pi-web.git && cd Pi-web
@@ -41,13 +40,12 @@ docker compose up -d
 ```
 
 Edit `docker-compose.yml` volumes to match your setup before the first start.
-`:latest` is the default tag; pin a reproducible version by overriding
-`PI_WEB_IMAGE` (e.g. `PI_WEB_IMAGE=ghcr.io/grokuku/pi-web:0.2.1 docker compose up -d`).
-
-> Tags currently published on the registry: `:test` and `:sha-<7>` (pushed by CI
-> on every `main` build). `:<version>` and `:latest` appear once the `Release
-> image` workflow has been run once — until then, use
-> `PI_WEB_IMAGE=ghcr.io/grokuku/pi-web:test docker compose up -d`.
+The default tag is `:test`, i.e. the latest CI build of `main` (pushed on every
+`main` push). For a reproducible deployment, pin an immutable `:sha-<7>` tag by
+overriding `PI_WEB_IMAGE` (e.g.
+`PI_WEB_IMAGE=ghcr.io/grokuku/pi-web:sha-1021300 docker compose up -d`).
+`:latest` does not exist yet (no release has been published); it will appear once
+the `Release image` workflow is run.
 
 Open `http://localhost:3005` and add your first project.
 
