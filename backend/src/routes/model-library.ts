@@ -26,7 +26,7 @@ import {
 import { loadProviders, inferVision, inferContextWindow } from "../pi/providers.js";
 import { planRoutingCopy } from "../pi/routing-copy.js";
 import { getAllProjects } from "../projects/manager.js";
-import { setModel, setThinkingLevel, reloadModelRegistry, getModelRegistry, getActiveMode, reapplyAllSessions, getSession, compactSession } from "../pi/session.js";
+import { setModel, setThinkingLevel, reloadModelRegistry, getModelRegistry, getActiveMode, reapplyAllSessions, getSession, compactSession, applyModeToSession } from "../pi/session.js";
 
 const router = Router();
 
@@ -340,6 +340,28 @@ router.put("/projects/:projectId/mode", async (req: Request, res: Response) => {
     }
     if (routing !== undefined && mode === "harness") {
       library = setProjectRoutingConfig(projectId, routing);
+    }
+
+    // ── Propagation immédiate du modèle choisi (correctif « choisir un modèle
+    // change le modèle utilisé ») ──
+    // Sans ça, la config est écrite sur disque mais la session EN COURS garde son
+    // ancien modèle : l'utilisateur ne voit l'effet qu'après un redémarrage de
+    // session. On ne ré-applique QUE le projet concerné (pas de
+    // reapplyAllSessions) et seulement si le mode écrit est le mode ACTIF.
+    // `applyModeToSession` émet `emitSessionUpdate` (session.ts:2697) → la barre
+    // de statut se rafraîchit. Aucune session ouverte → lève « No active Pi
+    // session » : journalisé, la route répond normalement (la config sera
+    // appliquée à la création de la session).
+    if (modelId !== undefined && mode) {
+      try {
+        if (getActiveMode(projectId) === mode) {
+          await applyModeToSession(mode, projectId);
+        }
+      } catch (e: any) {
+        console.warn(
+          `[model-library] Modèle ${modelId} écrit pour le mode ${mode} mais ré-application à la session impossible: ${e?.message || e}`,
+        );
+      }
     }
 
     res.json(library);

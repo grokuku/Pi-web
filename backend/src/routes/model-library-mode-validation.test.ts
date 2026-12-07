@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { modelLibraryMock } = vi.hoisted(() => ({
+const { modelLibraryMock, sessionMock } = vi.hoisted(() => ({
   modelLibraryMock: {
     loadModelLibrary: vi.fn(() => ({ models: [], projectModes: {} })),
     setProjectModeEnabled: vi.fn(),
     setProjectModeHarnessConfig: vi.fn(),
     setProjectRoutingConfig: vi.fn(),
+    // Ne JAMAIS laisser la fonction réelle écrire sur disque : elle sauvegarde
+    // la bibliothèque qu'on vient de charger (mockée).
+    setProjectModeModel: vi.fn(() => ({ models: [], projectModes: {} })),
+  },
+  sessionMock: {
+    applyModeToSession: vi.fn(async () => {}),
+    // Le mode ACTIF du projet, tel que le voit l'UI (GET /mode).
+    getActiveMode: vi.fn(() => "code"),
   },
 }));
 
@@ -19,7 +27,8 @@ vi.mock("../pi/session.js", () => ({
   setThinkingLevel: vi.fn(),
   reloadModelRegistry: vi.fn(),
   getModelRegistry: vi.fn(),
-  getActiveMode: vi.fn(),
+  getActiveMode: sessionMock.getActiveMode,
+  applyModeToSession: sessionMock.applyModeToSession,
   reapplyAllSessions: vi.fn(),
   getSession: vi.fn(),
   compactSession: vi.fn(),
@@ -56,5 +65,56 @@ describe("PUT /api/model-library/projects/:projectId/mode — champs harness", (
     expect(modelLibraryMock.setProjectModeEnabled).not.toHaveBeenCalled();
     expect(modelLibraryMock.setProjectModeHarnessConfig).not.toHaveBeenCalled();
     expect(modelLibraryMock.setProjectRoutingConfig).not.toHaveBeenCalled();
+  });
+});
+
+// ── Correctif « choisir un modèle change le modèle utilisé » ──
+// Un `modelId` était écrit sur disque sans notifier la session en cours : le
+// modèle choisi au sélecteur n'était posé qu'au message suivant (ou jamais,
+// quand le routage écrasait la sélection).
+describe("PUT /mode — propagation immédiate du modèle choisi à la session", () => {
+  it("ré-applique le mode ACTIF quand un modelId est fourni (session re-pointée)", async () => {
+    sessionMock.getActiveMode.mockReturnValue("code");
+
+    const res = await putMode({ mode: "code", modelId: "m-qwen" });
+
+    expect(res.status).toBe(200);
+    expect(modelLibraryMock.setProjectModeModel).toHaveBeenCalledWith("p1", "code", "m-qwen");
+    // applyModeToSession émet emitSessionUpdate (session.ts) → la barre de
+    // statut se rafraîchit immédiatement.
+    expect(sessionMock.applyModeToSession).toHaveBeenCalledTimes(1);
+    expect(sessionMock.applyModeToSession).toHaveBeenCalledWith("code", "p1");
+  });
+
+  it("ne ré-applique RIEN quand le mode écrit n'est pas le mode actif", async () => {
+    sessionMock.getActiveMode.mockReturnValue("code");
+
+    const res = await putMode({ mode: "harness", modelId: "m-deepseek" });
+
+    expect(res.status).toBe(200);
+    expect(modelLibraryMock.setProjectModeModel).toHaveBeenCalledWith("p1", "harness", "m-deepseek");
+    expect(sessionMock.applyModeToSession).not.toHaveBeenCalled();
+  });
+
+  it("ne ré-applique rien quand aucun modelId n'est fourni (activation/route seule)", async () => {
+    sessionMock.getActiveMode.mockReturnValue("code");
+
+    const res = await putMode({ mode: "code" });
+
+    expect(res.status).toBe(200);
+    expect(sessionMock.applyModeToSession).not.toHaveBeenCalled();
+  });
+
+  it("n'échoue pas route si aucune session n'est ouverte (applyModeToSession lève)", async () => {
+    sessionMock.getActiveMode.mockReturnValue("code");
+    sessionMock.applyModeToSession.mockRejectedValueOnce(new Error("No active Pi session"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await putMode({ mode: "code", modelId: "m-qwen" });
+
+    expect(res.status).toBe(200);
+    expect(modelLibraryMock.setProjectModeModel).toHaveBeenCalledWith("p1", "code", "m-qwen");
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

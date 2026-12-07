@@ -1056,6 +1056,56 @@ export function getCurrentSession(): PiSessionState | undefined {
  * toute lecture qui échoue est ignorée (les champs absents sont normalisés par
  * extractSignals).
  */
+/**
+ * GARDE DE MODE du routage au niveau MESSAGE.
+ *
+ * Le routage message est une fonction du mode ROUTING (`harness`) : sa config
+ * est rangée sous `harness.routing` (`getProjectRoutingConfig`) et son exécution
+ * suppose `delegate` actif. Hors de ce mode, il ne doit JAMAIS s'appliquer — même
+ * quand `harness.routing.enabled` est resté vrai (config laissée par un passage
+ * en harness) : sinon le modèle routé écrase la sélection de l'utilisateur et le
+ * bloc « modèle du mode » est sauté, donc choisir un modèle ne change rien.
+ *
+ * Les slash-commands ne sont pas routées (ce ne sont pas des messages de tâche ;
+ * on évite en plus un appel classifieur LLM inutile).
+ */
+export function shouldApplyMessageRouting(message: string, mode: AgentMode): boolean {
+  if (message.trim().startsWith("/")) return false;
+  return mode === "harness";
+}
+
+/**
+ * Point d'entrée UNIQUE du routage message depuis `sendPrompt`, gardé par le mode.
+ * Exporté pour que les tests prouvent que la garde court-circuite réellement le
+ * routage (aucune décision, aucun classifieur) hors mode harness.
+ *
+ * @returns true si un modèle routé a été posé sur la session.
+ */
+export async function routeMessageForMode(
+  message: string,
+  projectId: string,
+  state: PiSessionState,
+  mode: AgentMode,
+): Promise<boolean> {
+  if (!shouldApplyMessageRouting(message, mode)) return false;
+  return applyMessageRouting(message, projectId, state);
+}
+
+/**
+ * Faut-il (ré)appliquer le modèle du mode à la session ?
+ * Décision PURE (aucune I/O) : vrai quand un modèle de mode est configuré et que
+ * la session en porte un autre (ou aucun). `false` si aucun modèle de mode
+ * n'existe (repli historique : on ne touche pas à la session).
+ */
+export function needsModeModelApplied(
+  desired: { providerId: string; modelId: string } | null | undefined,
+  current: { provider?: string; id?: string } | null | undefined,
+): boolean {
+  if (!desired) return false;
+  if (!current) return true;
+  return current.id !== desired.modelId || current.provider !== desired.providerId;
+}
+
 function buildRoutingSignals(state: PiSessionState): SignalsInput {
   const input: SignalsInput = {};
   try {
@@ -1321,10 +1371,17 @@ export async function sendPrompt(
   // Les slash-commands ne sont PAS routées (ce ne sont pas des messages de
   // tâche ; on évite en plus un appel classifieur LLM inutile).
   // Renvoie true si un modèle routé a été posé sur la session.
-  const isSlashCommand = message.trim().startsWith("/");
-  const routedModelApplied = isSlashCommand
-    ? false
-    : await applyMessageRouting(message, projectId, state);
+  //
+  // ⚠️ GARDE DE MODE : le routage message est une fonction du mode ROUTING.
+  // Hors de ce mode il ne doit JAMAIS s'appliquer (cf. routeMessageForMode) :
+  // sinon un `harness.routing.enabled` resté vrai écrase la sélection de
+  // l'utilisateur et le bloc « modèle du mode » ci-dessous est sauté.
+  const routedModelApplied = await routeMessageForMode(
+    message,
+    projectId,
+    state,
+    getEffectiveActiveMode(projectId),
+  );
 
   // ── Ensure model matches current mode config ──
   // Ignoré si le routage vient de poser un modèle : sinon on l'écraserait
@@ -1332,22 +1389,16 @@ export async function sendPrompt(
   if (!routedModelApplied) {
     try {
       const library = loadModelLibrary();
-      const currentMode = state.activeMode || "code";
+      // Mode de la session réconcilié avec les outils réellement actifs :
+      // `state.activeMode` seul peut être désynchronisé (session legacy).
+      const currentMode = getEffectiveActiveMode(projectId);
       const desiredModel = getModeModel(library, projectId, currentMode);
       const currentModel = state.session.model;
       console.log(`[prompt] Session model: ${currentModel?.provider || "none"}/${currentModel?.id || "none"}, desired: ${desiredModel?.providerId || "none"}/${desiredModel?.modelId || "none"}`);
-      if (desiredModel && currentModel) {
-        const needsUpdate = currentModel.id !== desiredModel.modelId ||
-          currentModel.provider !== desiredModel.providerId;
-        if (needsUpdate) {
-          console.log(`[prompt] Model mismatch! Applying ${desiredModel.providerId}/${desiredModel.modelId}...`);
-          await applyModeToSession(currentMode, projectId);
-          console.log("[prompt] Model applied, continuing to send...");
-        }
-      } else if (desiredModel && !currentModel) {
-        console.log(`[prompt] No model on session, applying ${desiredModel.providerId}/${desiredModel.modelId}`);
+      if (needsModeModelApplied(desiredModel, currentModel)) {
+        console.log(`[prompt] Model mismatch! Applying ${desiredModel!.providerId}/${desiredModel!.modelId}...`);
         await applyModeToSession(currentMode, projectId);
-          console.log("[prompt] Model applied, continuing to send...");
+        console.log("[prompt] Model applied, continuing to send...");
       }
     } catch (e: any) {
       console.warn(`[prompt] Failed to sync model:`, e.message);
