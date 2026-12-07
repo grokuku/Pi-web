@@ -41,6 +41,9 @@ interface HistoryMessage {
   display?: boolean;
   // ISO (buildFullUiHistory, entrées de session) ou epoch ms (messages SDK).
   timestamp?: number | string;
+  // LOT 2 : identifiant client du message user (renvoyé par pi_history quand
+  // le backend l'a associé à l'entrée). Absent des messages plus anciens.
+  clientMsgId?: string;
   // Usage
   usage?: { input?: number; output?: number; cost?: { total?: number } };
 }
@@ -151,6 +154,9 @@ export function convertHistoryToDisplayMessages(
         toolCalls: [],
         timestamp: ts,
         images: images.length > 0 ? images : undefined,
+        // LOT 2 : identité EXACTE de l'envoi (absent des messages antérieurs →
+        // dédup heuristique conservée).
+        clientMsgId: typeof msg.clientMsgId === "string" && msg.clientMsgId ? msg.clientMsgId : undefined,
       });
     }
 

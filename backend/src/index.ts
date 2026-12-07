@@ -50,6 +50,9 @@ import type { Project } from "./projects/manager.js";
 // pi/ui-history.test.ts. sliceUiHistoryWindow = chargement par lots (fix de
 // fond du bug « messages récents manquants » : payload WS borné).
 import { buildFullUiHistory, sliceUiHistoryWindow, type UiHistoryWindowMeta } from "./pi/ui-history.js";
+// LOT 2 : correspondance clientMsgId → entrée de session (posée à l'envoi,
+// relue ici pour que pi_history renvoie l'identifiant client du message user).
+import { getClientMsgIdForEntry, sanitizeClientMsgId } from "./pi/client-msg-map.js";
 // Config providers : résout le nom LISIBLE du fournisseur (id technique
 // `provider_<horodatage>_<suffixe>` → « Ollama-Cloud ») dans l'historique UI
 // transmis au client (C5). Lecture directe du fichier à chaque sérialisation
@@ -480,7 +483,7 @@ app.get("/api/sessions/:projectId/history", (req, res) => {
   const state = getSession(projectId);
   // Historique UI COMPLET (entrées brutes, pré-compaction incluse) et non le
   // seul contexte LLM compaction-aware : cf. buildFullUiHistory.
-  const messages = state?.session ? buildFullUiHistory(state.session, loadProviders()) : [];
+  const messages = state?.session ? buildUiHistoryForProject(projectId, state.session) : [];
   res.json({ messages });
 });
 
@@ -628,6 +631,20 @@ interface ExtendedWS extends WebSocket {
 // dans les logs la prochaine fois.
 const PI_HISTORY_WARN_MESSAGES = 500;
 const PI_HISTORY_WARN_BYTES = 1024 * 1024; // ~1 Mo
+
+/**
+ * LOT 2 : historique UI d'un projet, avec l'identifiant CLIENT des messages
+ * utilisateur (`clientMsgId`) quand le backend l'a associé à l'entrée de
+ * session. C'est ce champ qui rend la confirmation EXACTE côté frontend (plus
+ * de comparaison contenu + horodatage pour les messages récents). Un message
+ * sans correspondance (ancien message, client qui n'envoie pas d'id) n'a
+ * simplement PAS le champ → le front retombe sur son comportement d'avant.
+ */
+function buildUiHistoryForProject(projectId: string, session: any): any[] {
+  return buildFullUiHistory(session, loadProviders(), (entryId: string) =>
+    getClientMsgIdForEntry(projectId, entryId),
+  );
+}
 
 /**
  * Envoie un message WS `pi_history` et trace l'événement (catégorie `ws`).
@@ -909,7 +926,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
           // pi_history_page. La source reste buildFullUiHistory (entrées
           // brutes, ids, compactions inline) — seule la TRANCHÉE change.
           const t0 = Date.now();
-          const full = buildFullUiHistory(state.session, loadProviders());
+          const full = buildUiHistoryForProject(pid, state.session);
           // AJUSTEMENT 1 : événement replay tracé à part (grep facile), le
           // détail volumétrique partant via sendPiHistory ci-dessous.
           if (isReplay) {
@@ -986,7 +1003,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
         // à chaque reconnexion = la cause racine du flapping) mais les N
         // derniers messages + curseur (le client pagine via pi_history_page).
         const t0 = Date.now();
-        const full = buildFullUiHistory(state.session, loadProviders());
+        const full = buildUiHistoryForProject(projectId, state.session);
         const win = sliceUiHistoryWindow(full);
         sendPiHistory(ws, projectId, win.messages, "pi_history_request", Date.now() - t0, win);
       }
@@ -1043,7 +1060,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
       const t0 = Date.now();
       // buildFullUiHistory reste la SOURCE (entrées brutes, ids, compactions
       // inline) : on ne change que la tranche envoyée.
-      const full = buildFullUiHistory(pageState.session, loadProviders());
+      const full = buildUiHistoryForProject(pid, pageState.session);
       const win = sliceUiHistoryWindow(full, {
         before: msg.before,
         beforeId: msg.beforeId,
@@ -1099,6 +1116,11 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
       const project = getValidatedProject(pid);
       if (!project) return;
       const { message, images } = msg;
+      // LOT 2 : identifiant UNIQUE côté client (UUID), associé par le backend à
+      // l'entrée de session créée puis renvoyé dans pi_history → confirmation
+      // exacte côté frontend. Absent (client plus ancien) : comportement
+      // inchangé, aucune correspondance n'est enregistrée.
+      const clientMsgId = sanitizeClientMsgId(msg.clientMsgId);
       // Correctif 1 : réception tracée en logger (fichier persistant) et
       // SANS contenu — l'ancien console.log affichait les 80 premiers
       // caractères du message. Seules des métadonnées sont loggées.
@@ -1107,6 +1129,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
         messageLength: typeof message === "string" ? message.length : 0,
         images: Array.isArray(images) ? images.length : 0,
         needsHistory: !!msg.needsHistory,
+        clientMsgId: clientMsgId ?? null,
       });
       try {
         // ── Anti-course pi_start/pi_prompt + filet de sécurité ──
@@ -1137,7 +1160,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
           );
           if (state.session) {
             const t0 = Date.now();
-            const full = buildFullUiHistory(state.session, loadProviders());
+            const full = buildUiHistoryForProject(pid, state.session);
             const win = sliceUiHistoryWindow(full);
             // AJUSTEMENT 1 : fallback auto-guérison — le prompt a réveillé un
             // projet sans session ; l'historique restauré est aussi tracé.
@@ -1161,12 +1184,12 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
           const stateNow = getSession(pid);
           if (stateNow?.session) {
             const t0 = Date.now();
-            const full = buildFullUiHistory(stateNow.session, loadProviders());
+            const full = buildUiHistoryForProject(pid, stateNow.session);
             const win = sliceUiHistoryWindow(full);
             sendPiHistory(ws, pid, win.messages, "pi_prompt_needs_history", Date.now() - t0, win);
           }
         }
-        const result = await sendPrompt(message, pid, images, msg.timeZone);
+        const result = await sendPrompt(message, pid, images, msg.timeZone, clientMsgId);
         // If it was a slash command, send the result back
         if (result && result.command) {
           ws.send(JSON.stringify({
@@ -1243,6 +1266,9 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     case "pi_steer": {
       const pid = msg.projectId || projectId;
       const { message, images } = msg;
+      // LOT 2 : cf. pi_prompt — un steer crée lui aussi une entrée `user` que
+      // l'on doit pouvoir relier à la bulle optimiste du client.
+      const clientMsgId = sanitizeClientMsgId(msg.clientMsgId);
       if (!getValidatedProject(pid) || !message) return;
       // Observabilité incident : pi_steer n'était JAMAIS tracé — l'événement
       // déclencheur du bug « délégations coupées » (session restaurée idle →
@@ -1253,11 +1279,12 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
         messageLength: typeof message === "string" ? message.length : 0,
         images: Array.isArray(images) ? images.length : 0,
         mode: getSessionInfo(pid)?.activeMode ?? null,
+        clientMsgId: clientMsgId ?? null,
       });
       try {
         // BUG-6 : transmettre les images au steer pour ne pas les perdre
         // pendant le streaming (le SDK supporte steer(text, images?)).
-        await steerPrompt(message, pid, images, msg.timeZone);
+        await steerPrompt(message, pid, images, msg.timeZone, clientMsgId);
       } catch (e: any) {
         ws.send(JSON.stringify({ type: "error", error: e.message }));
       }

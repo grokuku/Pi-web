@@ -34,6 +34,15 @@ import { librarianTools } from "./librarian-tools.js";
 import { memoryTools } from "./memory-tools.js";
 import { previewTools } from "./preview-tools.js";
 import { filterImagesForModel } from "./image-budget.js";
+// LOT 2 : correspondance clientMsgId (navigateur) → entrée de session, pour une
+// confirmation EXACTE des messages utilisateur dans pi_history.
+import {
+  armClientMsgId,
+  consumePendingClientMsg,
+  releaseClientMsgId,
+  withClientMsgId,
+  PENDING_CLIENT_MSG_STEER_TTL_MS,
+} from "./client-msg-map.js";
 // LOT 2a (refonte chat) : pont d'émission des événements sous-agents + filtre
 // du contexte LLM pour les entrées custom subagent_activity (persistées SANS
 // coût LLM). Voir harness-stream.ts pour la note sur le pont globalThis.
@@ -840,6 +849,14 @@ When editing, respect each sub-project's folder. Each sub-project has its OWN gi
           assistantAttemptStartedAt.set(projectId, Date.now());
         }
       } else if (event.type === "message_end") {
+        // LOT 2 : le message `user` vient d'être PERSISTÉ par le SDK
+        // (sessionManager.appendMessage dans son handler message_end) — on
+        // associe l'id de cette entrée au `clientMsgId` armé par
+        // pi_prompt/pi_steer. Sans armement (client ancien, message injecté),
+        // aucun effet : comportement d'avant le lot 2.
+        if ((event as any).message?.role === "user") {
+          consumePendingClientMsg(projectId, session, (event as any).message);
+        }
         // (C3) Échec provider sur un tour assistant (BUG-68 rend le
         // stopReason/errorMessage visible côté UI) : on trace désormais
         // provider, modèle, statut HTTP, ref, type et durée dans le log fichier.
@@ -1258,12 +1275,25 @@ async function injectDateContext(session: any, timeZone?: string | null): Promis
   }
 }
 
+/**
+ * LOT 2 : arme la correspondance `clientMsgId → entrée de session` pour un
+ * `steer()` — le SDK MET LE MESSAGE EN FILE et ne le persiste qu'après la fin
+ * du tour en cours (délégation harness : plusieurs minutes). On ne désarme donc
+ * PAS après l'appel : l'armement expire seul (TTL steer) ou est consommé à
+ * `message_end`. Un échec d'appel libère immédiatement l'armement.
+ */
+function armSteerClientMsgId(projectId: string, clientMsgId?: string | null): void {
+  armClientMsgId(projectId, clientMsgId, { ttlMs: PENDING_CLIENT_MSG_STEER_TTL_MS });
+}
+
 export async function sendPrompt(
   message: string,
   projectId: string,
   images?: { data: string; mimeType: string }[],
   /** Zone IANA du navigateur de l'utilisateur (repère temporel injecté). */
   timeZone?: string | null,
+  /** LOT 2 : identifiant client du message (UUID) — associé à l'entrée créée. */
+  clientMsgId?: string | null,
 ): Promise<{ command?: string; result?: string } | void> {
   // ── Attente d'une création de session en vol (anti-course pi_start/pi_prompt) ──
   const state = await getReadySession(projectId);
@@ -1512,7 +1542,9 @@ export async function sendPrompt(
       console.log("[prompt] Harness mode streaming — steering message (no abort, function in progress)");
       // Contexte temporel : repère déposé dans la file de steer juste avant le message.
       await injectDateContext(state.session, timeZone);
+      armSteerClientMsgId(projectId, clientMsgId);
       try { await state.session.steer(message); } catch (e: any) {
+        releaseClientMsgId(projectId, clientMsgId);
         console.error("[prompt] steer() failed:", e.message);
       }
       return;
@@ -1533,7 +1565,7 @@ export async function sendPrompt(
       state.session.model?.provider,
       projectId,
       "sendPrompt",
-      () => state.session!.prompt(message, options),
+      () => withClientMsgId(projectId, clientMsgId, () => state.session!.prompt(message, options)),
     );
     console.log("[prompt] session.prompt() returned!");
   } else {
@@ -1553,7 +1585,7 @@ export async function sendPrompt(
         state.session.model?.provider,
         projectId,
         "sendPrompt(harness)",
-        () => state.session!.prompt(message, options),
+        () => withClientMsgId(projectId, clientMsgId, () => state.session!.prompt(message, options)),
       );
     } else {
       // Option A : pas de timeout global en mode code non plus (cf. harness).
@@ -1562,7 +1594,7 @@ export async function sendPrompt(
         state.session.model?.provider,
         projectId,
         "sendPrompt",
-        () => state.session!.prompt(message, options),
+        () => withClientMsgId(projectId, clientMsgId, () => state.session!.prompt(message, options)),
       );
     }
     console.log("[prompt] session.prompt() returned!");
@@ -1575,6 +1607,8 @@ export async function steerPrompt(
   images?: { data: string; mimeType: string }[],
   /** Zone IANA du navigateur de l'utilisateur (repère temporel injecté). */
   timeZone?: string | null,
+  /** LOT 2 : identifiant client du message (UUID) — associé à l'entrée créée. */
+  clientMsgId?: string | null,
 ): Promise<void> {
   const state = await getReadySession(projectId);
   if (!state?.session) {
@@ -1615,20 +1649,32 @@ export async function steerPrompt(
         state.session.model?.provider,
         projectId,
         "steer(harness)",
-        () => state.session!.prompt(message, options),
+        () => withClientMsgId(projectId, clientMsgId, () => state.session!.prompt(message, options)),
       );
       return;
     }
     console.log("[steer] Harness mode — no abort timeout (function in progress)");
     // Contexte temporel : repère dans la file de steer juste avant le message.
     await injectDateContext(state.session, timeZone);
-    await state.session.steer(message, imageContent);
+    armSteerClientMsgId(projectId, clientMsgId);
+    try {
+      await state.session.steer(message, imageContent);
+    } catch (e) {
+      releaseClientMsgId(projectId, clientMsgId);
+      throw e;
+    }
     return;
   }
   // Option A : pas de timeout global en mode code (cf. sendPrompt).
   // Contexte temporel : repère dans la file de steer juste avant le message.
   await injectDateContext(state.session, timeZone);
-  await state.session.steer(message, imageContent);
+  armSteerClientMsgId(projectId, clientMsgId);
+  try {
+    await state.session.steer(message, imageContent);
+  } catch (e) {
+    releaseClientMsgId(projectId, clientMsgId);
+    throw e;
+  }
 }
 
 export async function abortPi(projectId?: string): Promise<void> {

@@ -3,7 +3,7 @@
 // du message _streaming, concaténation des deltas, timing de la réflexion,
 // tool calls, finalisation, timeout et dédup par id.
 import { describe, it, expect, vi } from "vitest";
-import { applyPiEvent, appendMessageDedup, findPendingUserMessages, getToolCallFallbackCount, isSameMessage, mergeHistoryWithPending, prependHistoryBatch, normalizeUserContentForMatch, resetToolCallFallbackCount } from "./pi-events";
+import { applyPiEvent, appendMessageDedup, findPendingUserMessages, getToolCallFallbackCount, isSameMessage, isSnapshotOlderThanLocalUser, mergeHistoryWithPending, mergeSnapshotWithLocalInFlight, prependHistoryBatch, normalizeUserContentForMatch, resetToolCallFallbackCount, PENDING_LAST_USER_KEEP_MS, PENDING_WINDOW_SKEW_MS } from "./pi-events";
 import type { DisplayMessage, PiEvent } from "../types";
 
 // ── Helpers de construction d'événements ─────────────────────────────
@@ -811,5 +811,218 @@ describe("mergeHistoryWithPending — fusion idempotente et ordonnée", () => {
     const sys1 = { ...userMsg("s1", "capture", NOW - 1000), customType: "screenshot" };
     const sys2 = { ...sys1, id: "s2" };
     expect(isSameMessage(sys1, sys2)).toBe(false);
+  });
+});
+
+// ── Tests unitaires : filets « instantané plus ancien » (lot 1) ──────────
+// Le backend construit `pi_history` AVANT de committer le message qu'on vient
+// d'envoyer (mesure : pi_prompt à T, pi_history à T+2 ms). L'instantané ne peut
+// donc pas le contenir ; ces helpers empêchent que son application EFFACE une
+// bulle user affichée mais pas encore commitée.
+describe("filet — instantané plus ancien qu'une bulle user locale", () => {
+  const NOW = 3_000_000;
+  function userMsg(id: string, content: string, timestamp: number): DisplayMessage {
+    return { id, role: "user", content, thinking: "", toolCalls: [], timestamp };
+  }
+  function assistantMsg(id: string, content: string, timestamp: number): DisplayMessage {
+    return { id, role: "assistant", content, thinking: "", toolCalls: [], timestamp };
+  }
+
+  it("détecte un instantané construit AVANT la bulle en vol (dernier message bien plus ancien)", () => {
+    const local = [userMsg("u-old", "question précédente", NOW - 900_000), userMsg("opti", "ma question", NOW)];
+    // Instantané : le fil committé jusqu'à la réponse PRÉCÉDENTE (rien du nouvel envoi).
+    const snapshot = [userMsg("h1", "question précédente", NOW - 899_000), assistantMsg("a1", "réponse", NOW - 880_000)];
+    expect(isSnapshotOlderThanLocalUser(snapshot, local)).toBe(true);
+  });
+
+  it("un instantané au moins aussi récent n'est PAS jugé plus ancien (flux normal)", () => {
+    const local = [userMsg("opti", "ma question", NOW)];
+    const snapshot = [userMsg("h1", "ma question", NOW - 50), assistantMsg("a1", "réponse", NOW - 10)];
+    expect(isSnapshotOlderThanLocalUser(snapshot, local)).toBe(false);
+  });
+
+  it("marge de skew respectée : 30 s d'écart ne déclenche rien, au-delà de la marge si", () => {
+    const local = [userMsg("opti", "ma question", NOW)];
+    expect(isSnapshotOlderThanLocalUser([assistantMsg("a1", "r", NOW - 30_000)], local)).toBe(false);
+    expect(
+      isSnapshotOlderThanLocalUser([assistantMsg("a1", "r", NOW - PENDING_WINDOW_SKEW_MS - 30_000)], local),
+    ).toBe(true);
+  });
+
+  it("aucune bulle user locale ou aucune date → pas de bascule (comportement inchangé)", () => {
+    expect(isSnapshotOlderThanLocalUser([assistantMsg("a1", "r", NOW)], [assistantMsg("a2", "x", NOW)])).toBe(false);
+    expect(isSnapshotOlderThanLocalUser([], [userMsg("opti", "x", NOW)])).toBe(false);
+  });
+
+  it("fusion : la bulle en vol est CONSERVÉE, en fin de fil, sans doublon", () => {
+    const local = [userMsg("u-old", "question précédente", NOW - 900_000), userMsg("opti", "ma question", NOW)];
+    const snapshot = [userMsg("h1", "question précédente", NOW - 899_000), assistantMsg("a1", "réponse", NOW - 880_000)];
+    const merged = mergeSnapshotWithLocalInFlight(snapshot, local);
+    expect(merged.map((m) => m.id)).toEqual(["h1", "a1", "opti"]);
+  });
+
+  it("fusion : aucun doublon quand la version commitée est déjà dans l'instantané", () => {
+    const local = [userMsg("opti", "ma question", NOW)];
+    // Copie commitée du MÊME message (id backend ≠ id optimiste), horloge décalée.
+    const snapshot = [userMsg("h1", "ma question", NOW - 1_000), assistantMsg("a1", "réponse", NOW - 900)];
+    const merged = mergeSnapshotWithLocalInFlight(snapshot, local);
+    expect(merged.map((m) => m.id)).toEqual(["h1", "a1"]);
+  });
+
+  it("fusion : ne ressuscite PAS une copie locale antérieure à l'instantané", () => {
+    const local = [userMsg("stale", "vieux", NOW - 600_000), userMsg("opti", "ma question", NOW)];
+    const snapshot = [userMsg("h1", "récent", NOW - 5_000), assistantMsg("a1", "réponse", NOW - 4_000)];
+    const merged = mergeSnapshotWithLocalInFlight(snapshot, local);
+    expect(merged.map((m) => m.id)).toEqual(["h1", "a1", "opti"]);
+  });
+
+  it("fusion : un nouvel envoi du même texte (re-send) est conservé", () => {
+    const local = [userMsg("opti", "même question", NOW)];
+    const snapshot = [userMsg("h1", "même question", NOW - 600_000), assistantMsg("a1", "réponse", NOW - 590_000)];
+    const merged = mergeSnapshotWithLocalInFlight(snapshot, local);
+    expect(merged.map((m) => m.id)).toEqual(["h1", "a1", "opti"]);
+  });
+});
+
+// ── Tests unitaires : filet « dernier message user en vol » ──────────────
+// La borne « backend déjà plus récent » (historyCeilTs) ne doit jamais jeter le
+// DERNIER message user local non confirmé s'il est FRAIS (horloge client : seul
+// le temps écoulé compte, donc insensible au skew) : seule une confirmation de
+// contenu peut le clore. Cas visé : client en retard de plus que la marge de
+// skew — le message vient de partir mais paraît « ancien » face aux horodatages
+// serveur.
+describe("findPendingUserMessages — dernier message user en vol jamais jeté à tort", () => {
+  const NOW = 4_000_000;
+  // Horodatages de l'historique = horloge SERVEUR, en avance de 200 s sur celle
+  // du client (skew > PENDING_WINDOW_SKEW_MS).
+  const CLOCK_SKEW = 200_000;
+  function userMsg(id: string, content: string, timestamp: number): DisplayMessage {
+    return { id, role: "user", content, thinking: "", toolCalls: [], timestamp };
+  }
+
+  it("conserve le DERNIER message en vol, plus vieux que la borne (horloge client en retard)", () => {
+    const local = [userMsg("opti", "ma question", NOW - 2_000)];
+    const history = [
+      userMsg("h1", "vieux", NOW - 900_000 + CLOCK_SKEW),
+      userMsg("h2", "une autre question", NOW - 5_000 + CLOCK_SKEW),
+    ];
+    // La borne est bien dépassée (message en vol « plus vieux » que le backend).
+    expect(Math.max(...history.map((m) => m.timestamp as number)) - PENDING_WINDOW_SKEW_MS).toBeGreaterThan(
+      NOW - 2_000,
+    );
+    const missing = findPendingUserMessages(local, history, NOW);
+    expect(missing.map((m) => m.id)).toEqual(["opti"]);
+  });
+
+  it("mais un message PÉRIMÉ (au-delà de la fraîcheur) reste écarté (bug « ancien message en queue »)", () => {
+    const stale = userMsg("stale", "vieux", NOW - PENDING_LAST_USER_KEEP_MS - 300_000);
+    const history = [userMsg("h1", "récent", NOW - 5_000), userMsg("h2", "plus récent", NOW - 1_000)];
+    expect(findPendingUserMessages([stale], history, NOW)).toHaveLength(0);
+  });
+
+  it("seul le DERNIER bénéficie du filet : une copie antérieure reste écartée", () => {
+    const older = userMsg("older", "question A", NOW - 3_000);
+    const last = userMsg("last", "question B", NOW - 1_000);
+    const history = [
+      userMsg("h1", "vieux", NOW - 900_000 + CLOCK_SKEW),
+      userMsg("h2", "une autre question", NOW - 5_000 + CLOCK_SKEW),
+    ];
+    const missing = findPendingUserMessages([older, last], history, NOW);
+    expect(missing.map((m) => m.id)).toEqual(["last"]);
+  });
+
+  it("la confirmation explicite (contenu identique au dernier user de l'historique) le clôt", () => {
+    const local = [userMsg("opti", "ma question", NOW - 2_000)];
+    const history = [
+      userMsg("h1", "vieux", NOW - 900_000 + CLOCK_SKEW),
+      userMsg("h2", "ma question", NOW - 5_000 + CLOCK_SKEW),
+    ];
+    expect(findPendingUserMessages(local, history, NOW)).toHaveLength(0);
+  });
+});
+
+// ── LOT 2 : confirmation EXACTE par clientMsgId ─────────────────────────────
+// Le frontend joint un `clientMsgId` unique à chaque envoi ; le backend le
+// renvoie dans pi_history sur le message user correspondant. Dès que les DEUX
+// côtés portent un identifiant, la comparaison est une égalité stricte : plus
+// de fenêtre de temps (5 s) ni de comparaison de contenu.
+describe("LOT 2 — identité exacte par clientMsgId", () => {
+  const NOW = 2_000_000;
+
+  function msg(
+    id: string,
+    content: string,
+    timestamp: number,
+    clientMsgId?: string,
+  ): DisplayMessage {
+    const m: DisplayMessage = { id, role: "user", content, thinking: "", toolCalls: [], timestamp };
+    if (clientMsgId) m.clientMsgId = clientMsgId;
+    return m;
+  }
+
+  it("FAILLE DE LA FENÊTRE DE 5 s CORRIGÉE : deux envois identiques à 1 s, ids différents ⇒ deux messages", () => {
+    const first = msg("c-uuid-1", "même question", NOW, "uuid-1");
+    const second = msg("c-uuid-2", "même question", NOW + 1_000, "uuid-2");
+
+    // L'heuristique d'avant (contenu + horodatage proches) les confondait.
+    expect(isSameMessage(first, second)).toBe(false);
+    // Les deux bulles restent affichées (aucune n'est « déjà présente »).
+    expect(appendMessageDedup([first], second)).toEqual([first, second]);
+    // Et l'historique qui contient la PREMIÈRE ne confirme pas la seconde.
+    const history = [msg("h1", "même question", NOW + 300, "uuid-1")];
+    const pending = findPendingUserMessages([second], history, NOW + 4_000);
+    expect(pending.map((m) => m.clientMsgId)).toEqual(["uuid-2"]);
+  });
+
+  it("pi_history portant le MÊME clientMsgId ⇒ pas de doublon (bulle optimiste remplacée)", () => {
+    const optimistic = msg("uuid-1", "ma question", NOW, "uuid-1");
+    // Copie commitée : id d'ENTRÉE de session + même identifiant client.
+    const committed = msg("e42", "ma question", NOW + 700, "uuid-1");
+    expect(isSameMessage(optimistic, committed)).toBe(true);
+    // Fusion : une seule occurrence, et c'est la version COMMITÉE (id backend).
+    const merged = mergeHistoryWithPending([committed], [optimistic]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].id).toBe("e42");
+    // Rien à ré-attacher : la confirmation est exacte.
+    expect(findPendingUserMessages([optimistic], [committed], NOW + 2_000)).toHaveLength(0);
+  });
+
+  it("même identifiant ⇒ même message même si le contenu diffère (refs d'attachement, édition du texte)", () => {
+    const optimistic = msg("uuid-9", "📎 image.png", NOW, "uuid-9");
+    const committed = msg("e7", "🖼️ **image.png** (id: abc)\n\nregarde", NOW + 800, "uuid-9");
+    expect(isSameMessage(optimistic, committed)).toBe(true);
+  });
+
+  it("RÉTROCOMPATIBILITÉ : messages historiques SANS identifiant ⇒ heuristique du lot 1", () => {
+    // Aucun des deux côtés n'a de clientMsgId : ancien comportement intact.
+    const optimistic = msg("opti-1", "ma question", NOW);
+    const committed = msg("h2", "ma question", NOW + 400);
+    expect(isSameMessage(optimistic, committed)).toBe(true);
+    // Deux contenus identiques à 1 s SANS identifiant restent confondus par
+    // l'heuristique : c'est le repli assumé pour l'historique ancien.
+    const other = msg("opti-2", "ma question", NOW + 1_000);
+    expect(isSameMessage(optimistic, other)).toBe(true);
+  });
+
+  it("un seul côté avec identifiant ⇒ repli heuristique (aucune régression)", () => {
+    const optimistic = msg("uuid-5", "ma question", NOW, "uuid-5");
+    const legacy = msg("h8", "ma question", NOW + 500);
+    // L'historique ancien n'a pas d'id client : on garde la comparaison de contenu.
+    expect(isSameMessage(optimistic, legacy)).toBe(true);
+    // Message d'historique différent : pas de confirmation.
+    const legacyOther = msg("h9", "autre chose", NOW + 500);
+    expect(isSameMessage(optimistic, legacyOther)).toBe(false);
+  });
+
+  it("le filet « dernier message en vol » du lot 1 reste appliqué aux messages identifiés", () => {
+    // Candidat identifié mais PLUS ANCIEN que la borne de l'historique : la
+    // règle de péremption (lot 1) continue de s'appliquer — aucune résurrection
+    // d'un message sorti de la fenêtre.
+    const stale = msg("uuid-old", "vieille question", NOW - 10 * PENDING_LAST_USER_KEEP_MS, "uuid-old");
+    const history = [msg("h1", "récente", NOW - 60_000)];
+    expect(findPendingUserMessages([stale], history, NOW)).toHaveLength(0);
+    // …mais un message RÉCENT identifié et absent de l'historique est préservé.
+    const fresh = msg("uuid-new", "nouvelle question", NOW - 2_000, "uuid-new");
+    expect(findPendingUserMessages([fresh], history, NOW)).toHaveLength(1);
   });
 });

@@ -165,6 +165,21 @@ export function appendMessageDedup(prev: DisplayMessage[], msg: DisplayMessage):
 export const PENDING_USER_WINDOW_MS = 15_000;
 /** Marge d'horloge client/serveur pour la borne « hors fenêtre serveur ». */
 export const PENDING_WINDOW_SKEW_MS = 120_000;
+/**
+ * Fraîcheur maximale (horloge CLIENT : `now - ts`, donc insensible au skew)
+ * du DERNIER message user local non confirmé pour échapper à la borne
+ * « backend déjà plus récent » (historyCeilTs).
+ *
+ * Pourquoi une borne : un message envoyé à l'instant peut être plus ANCIEN que
+ * la borne si les horloges divergent (client en retard de plus que
+ * PENDING_WINDOW_SKEW_MS) — il ne doit pas être jeté pour autant. Au-delà de
+ * cette fraîcheur, le message n'est plus « en vol » : le backend a produit des
+ * messages bien plus récents depuis, et le ré-attacher ressusciterait une
+ * copie périmée EN FIN DE FIL (bug « ancien message en queue », capture
+ * 2026-09-26). Les messages plus récents que l'instantané restent préservés par
+ * la règle de contenu, indépendamment de l'âge.
+ */
+export const PENDING_LAST_USER_KEEP_MS = 120_000;
 
 // ── (fix chronologie) Messages user porteurs de pièce jointe ───────────────
 // Le message est COMMITÉ par le backend avec le bloc de refs d'attachement en
@@ -240,6 +255,13 @@ export function messageIdentityKey(m: DisplayMessage): string {
  */
 export function isSameMessage(a: DisplayMessage, b: DisplayMessage): boolean {
   if (a.id && b.id && a.id === b.id) return true;
+  // LOT 2 : si les DEUX côtés portent un identifiant client, l'identité est
+  // EXACTE — égalité stricte, sans fenêtre de temps ni comparaison de contenu.
+  // Deux envois de même texte à 1 s d'intervalle ont deux clientMsgId
+  // différents : ils restent DEUX messages (faille de la fenêtre de 5 s).
+  // Sinon (l'un des deux est un message antérieur au lot 2, ou émis par un
+  // client qui n'envoie pas d'id) → heuristique historique, conservée.
+  if (a.clientMsgId && b.clientMsgId) return a.clientMsgId === b.clientMsgId;
   if (a.role !== b.role) return false;
   // Contenu comparé uniquement pour les messages USER : pour l'assistant et
   // les outils, l'id (id d'entrée) est la seule identité fiable — un texte
@@ -278,6 +300,88 @@ export function mergeHistoryWithPending(
     else out.push(p);
   }
   return out;
+}
+
+// ── (filet) Instantané PLUS ANCIEN qu'une bulle user en vol ───────────────
+// Le backend construit `pi_history` AVANT de committer le message qu'on vient
+// d'envoyer (mesure : `pi_prompt` à T, `pi_history` à T+2 ms, message commité
+// plus tard). L'instantané ne peut donc pas le contenir ; comme il REMPLACE la
+// liste affichée, la bulle disparaît. Ces deux helpers bornent ce remplacement
+// au seul cas sain (instantané au moins aussi récent que l'écran). PURE.
+
+/** Horodatage le plus récent d'une liste, ou null. */
+function latestTimestamp(list: DisplayMessage[]): number | null {
+  let max: number | null = null;
+  for (const m of list) {
+    if (typeof m.timestamp === "number" && Number.isFinite(m.timestamp)) {
+      if (max === null || m.timestamp > max) max = m.timestamp;
+    }
+  }
+  return max;
+}
+
+/**
+ * L'instantané reçu est-il PLUS ANCIEN que la dernière bulle user locale ?
+ * Vrai si AUCUN message de l'instantané n'atteint la date de cette bulle (à la
+ * marge de skew près : horloges client/serveur). L'absence de dates
+ * exploitables → false (comportement inchangé : on applique l'instantané).
+ */
+export function isSnapshotOlderThanLocalUser(
+  display: DisplayMessage[],
+  local: DisplayMessage[],
+): boolean {
+  const snapshotTs = latestTimestamp(display);
+  if (snapshotTs === null) return false;
+  const users = local.filter(
+    (m) =>
+      m.role === "user" &&
+      !m._streaming &&
+      typeof m.timestamp === "number" &&
+      Number.isFinite(m.timestamp),
+  );
+  const lastUser = users[users.length - 1];
+  if (!lastUser) return false;
+  return snapshotTs < (lastUser.timestamp as number) - PENDING_WINDOW_SKEW_MS;
+}
+
+/**
+ * Fusion de secours quand l'instantané est plus ancien que l'écran : ré-attache
+ * les bulles user locales POSTÉRIEURES à l'instantané (donc jamais contenues par
+ * lui) en passant par la déduplication existante (`mergeHistoryWithPending`).
+ * Les copies périmées (plus anciennes ou égales à l'instantané) sont écartées —
+ * c'est ce qui évite la résurrection d'un ancien message en fin de fil. PURE.
+ */
+export function mergeSnapshotWithLocalInFlight(
+  display: DisplayMessage[],
+  local: DisplayMessage[],
+): DisplayMessage[] {
+  const snapshotTs = latestTimestamp(display);
+  // Une copie DÉJÀ COMMITÉE du même message (contenu identique, horodatage dans
+  // la marge de skew) ne doit pas être ré-ajoutée : `isSameMessage` ne tolère
+  // que 5 s d'écart, insuffisant pour une horloge client décalée → contrôle
+  // élargi à PENDING_WINDOW_SKEW_MS. Un NOUVEL envoi du même texte, lui, est
+  // bien plus tardif et reste conservé.
+  const isAlreadyCommitted = (m: DisplayMessage): boolean => {
+    const key = messageIdentityKey(m);
+    const ts = m.timestamp as number;
+    return display.some(
+      (d) =>
+        d.role === "user" &&
+        typeof d.timestamp === "number" &&
+        Math.abs(d.timestamp - ts) <= PENDING_WINDOW_SKEW_MS &&
+        messageIdentityKey(d) === key,
+    );
+  };
+  const inFlight = local.filter(
+    (m) =>
+      m.role === "user" &&
+      !m._streaming &&
+      typeof m.timestamp === "number" &&
+      Number.isFinite(m.timestamp) &&
+      (snapshotTs === null || m.timestamp >= snapshotTs) &&
+      !isAlreadyCommitted(m),
+  );
+  return mergeHistoryWithPending(display, inFlight);
 }
 
 export interface PendingUserOptions {
@@ -334,6 +438,17 @@ export function findPendingUserMessages(
     if (stamps.length > 0) historyCeilTs = Math.max(...stamps) - PENDING_WINDOW_SKEW_MS;
   }
 
+  // Filet « dernier message en vol » : la borne historyCeilTs ne doit JAMAIS
+  // jeter le DERNIER message user local non confirmé tant qu'il est frais (cf.
+  // PENDING_LAST_USER_KEEP_MS) — il reste préservé jusqu'à confirmation
+  // explicite (présence dans l'historique reçu, contrôles de contenu plus bas).
+  // Strictement limité au dernier (un seul candidat peut en bénéficier).
+  let lastCandidateTs = -Infinity;
+  for (const c of candidates) {
+    const ts = c.timestamp as number;
+    if (ts > lastCandidateTs) lastCandidateTs = ts;
+  }
+
   const userHistory = history.filter((m) => m.role === "user");
   const lastUser = [...userHistory].reverse()[0];
   // Comparaison sur contenu NORMALISÉ (refs d'attachement neutralisées) : sans
@@ -349,13 +464,32 @@ export function findPendingUserMessages(
       for (const id of extractAttachmentIdsFromContent(m.content)) historyAttachmentIds.add(id);
     }
   }
+  // LOT 2 : identifiants CLIENT déjà commités. Quand les deux côtés en portent
+  // un, la confirmation est EXACTE : égalité d'id, sans fenêtre de temps ni
+  // comparaison de contenu (deux envois identiques à 1 s d'intervalle restent
+  // deux messages). L'heuristique ci-dessous reste le repli des messages
+  // antérieurs au lot 2 (ou émis par un client sans identifiant).
+  const historyClientMsgIds = new Set<string>();
+  for (const m of userHistory) {
+    if (m.clientMsgId) historyClientMsgIds.add(m.clientMsgId);
+  }
 
   return candidates.filter((c) => {
     const ts = c.timestamp as number;
     if (ts <= windowFloorTs) return false; // antérieur à la fenêtre serveur → hors périmètre
     // Plus vieux que le DERNIER message reçu : commité depuis longtemps (ou
     // jamais envoyé) — une copie périmée ne doit jamais être ré-attachée.
-    if (ts < historyCeilTs) return false;
+    // EXCEPTION (filet) : le dernier message user local, s'il est frais — il
+    // est encore en vol et seule une confirmation de contenu peut le clore.
+    if (ts < historyCeilTs && !(ts === lastCandidateTs && now - ts <= PENDING_LAST_USER_KEEP_MS)) {
+      return false;
+    }
+
+    // LOT 2 — confirmation EXACTE : un identifiant client suffit à trancher,
+    // dans les deux sens. Confirmé (présent dans l'historique) → jamais
+    // ré-attaché ; absent → la bulle est bien en vol, sans avoir à comparer
+    // le contenu (qui confondait deux envois rapprochés identiques).
+    if (c.clientMsgId) return !historyClientMsgIds.has(c.clientMsgId);
 
     // Message à pièce jointe : si TOUS ses ids d'attachement (UUID uniques)
     // figurent déjà dans l'historique reçu, la version COMMITÉE est présente

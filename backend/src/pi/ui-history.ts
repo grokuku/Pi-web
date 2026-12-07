@@ -38,6 +38,11 @@ export function serializeMessagesForUi(messages: any[], providers?: ProviderLabe
     };
     if (m.role === "user") {
       base.content = m.content;
+      // LOT 2 : identifiant CLIENT du message (posé par buildFullUiHistory quand
+      // le backend l'a associé à l'entrée). Les messages ANTÉRIEURS au lot 2
+      // n'en ont pas : le champ est alors ABSENT (jamais `undefined` sérialisé)
+      // et le frontend retombe sur son heuristique (rétrocompatibilité).
+      if (typeof m.clientMsgId === "string" && m.clientMsgId) base.clientMsgId = m.clientMsgId;
     } else if (m.role === "assistant") {
       const rawContent = Array.isArray(m.content) ? m.content : m.content;
       base.content = Array.isArray(rawContent)
@@ -95,6 +100,17 @@ export function serializeMessagesForUi(messages: any[], providers?: ProviderLabe
 }
 
 // ── Historique UI COMPLET (fix « messages récents manquants ») ──
+//
+// LOT 2 : `resolveClientMsgId(entryId)` (optionnel) fournit l'identifiant
+// CLIENT du message user associé à cette entrée de session (correspondance
+// mémorisée par pi/client-msg-map.ts). Le champ `clientMsgId` est joint au
+// message renvoyé : le frontend confirme alors son envoi par ÉGALITÉ d'id, sans
+// fenêtre de temps ni comparaison de contenu. Fonction PURE (le resolver est
+// injecté par l'appelant : ce module ne lit aucun fichier).
+// ──────────────────────────────────────────────────────────────────────────
+/** Résolveur injecté : id d'entrée de session → clientMsgId (ou undefined). */
+export type ClientMsgIdResolver = (entryId: string) => string | undefined;
+
 // state.session.messages = contexte LLM construit par buildSessionContext(),
 // c-à-d la branche COMPACTION-AWARE : tout ce qui précède la dernière
 // compaction (summary + firstKeptEntryId) est absent de ce tableau. Sur une
@@ -114,7 +130,11 @@ export function serializeMessagesForUi(messages: any[], providers?: ProviderLabe
 //    le payload WS (ils ne servent qu'à l'affichage ; les récentes restent).
 // Le contexte LLM (compaction-aware) n'est PAS touché : c'est uniquement la
 // vue UI (pi_history) qui devient complète.
-export function buildFullUiHistory(session: any, providers?: ProviderLabel[]): any[] {
+export function buildFullUiHistory(
+  session: any,
+  providers?: ProviderLabel[],
+  resolveClientMsgId?: ClientMsgIdResolver,
+): any[] {
   const sm = session?.sessionManager;
   if (!sm || typeof sm.getEntries !== "function") {
     // Fallback : ancien comportement (contexte compaction-aware).
@@ -174,6 +194,12 @@ export function buildFullUiHistory(session: any, providers?: ProviderLabel[]): a
 
     if (entry.type !== "message" || !entry.message) continue;
     const message: any = { ...entry.message, id: entry.id, timestamp: entry.timestamp };
+    // LOT 2 : identifiant client du message user (absent des messages créés
+    // avant ce lot, ou d'un client qui n'en envoie pas).
+    if (message.role === "user" && resolveClientMsgId) {
+      const clientMsgId = resolveClientMsgId(entry.id);
+      if (clientMsgId) message.clientMsgId = clientMsgId;
+    }
     // Pré-compaction : on retire les blocs image (display-only, lourds).
     if (lastCompactionIdx >= 0 && i < lastCompactionIdx && Array.isArray(message.content)) {
       message.content = message.content.map((b: any) =>

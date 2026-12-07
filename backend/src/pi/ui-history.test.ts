@@ -307,3 +307,32 @@ describe("libellé lisible du provider dans l'historique (C5)", () => {
     expect(buildFullUiHistory(session)[0].providerName).toBeUndefined();
   });
 });
+// ── LOT 2 : identifiant CLIENT des messages user dans pi_history ────────────
+// Le resolver est INJECTÉ (module pur) : buildFullUiHistory n'accède à aucune
+// correspondance par lui-même. Sans resolver (ou sans correspondance), le
+// message est sérialisé EXACTEMENT comme avant le lot 2 — rétrocompatibilité.
+describe("buildFullUiHistory — clientMsgId (LOT 2)", () => {
+  const session = makeSession([
+    { type: "message", id: "e1", timestamp: 1, message: { role: "user", content: "question", timestamp: 1 } },
+    { type: "message", id: "e2", timestamp: 2, message: { role: "assistant", content: [{ type: "text", text: "réponse" }] } },
+    { type: "message", id: "e3", timestamp: 3, message: { role: "user", content: "autre question", timestamp: 3 } },
+  ]);
+
+  it("joint le clientMsgId du message user quand la correspondance existe", () => {
+    const known: Record<string, string> = { e1: "uuid-1" };
+    const ui = buildFullUiHistory(session, undefined, (entryId) => known[entryId]);
+    expect(ui[0]).toMatchObject({ id: "e1", role: "user", clientMsgId: "uuid-1" });
+    // Message user SANS correspondance → champ ABSENT (repli heuristique).
+    expect(ui[2].clientMsgId).toBeUndefined();
+    expect("clientMsgId" in ui[2]).toBe(false);
+    // Jamais sur un message assistant.
+    expect(ui[1].clientMsgId).toBeUndefined();
+  });
+
+  it("sans resolver (ou resolver muet), la sérialisation est IDENTIQUE à avant le lot 2", () => {
+    const withResolver = buildFullUiHistory(session, undefined, () => undefined);
+    const without = buildFullUiHistory(session);
+    expect(withResolver).toEqual(without);
+    expect(JSON.stringify(without)).not.toContain("clientMsgId");
+  });
+});

@@ -204,6 +204,13 @@ export interface DisplayMessage {
   thinkingDurationMs?: number;
   // Attachment references (uploaded file IDs)
   attachmentRefs?: { id: string; name: string; category: string; size: number }[];
+  // LOT 2 : identifiant CLIENT du message utilisateur (UUID généré à l'envoi).
+  // Porté par la bulle optimiste ET par sa copie commitée (pi_history le
+  // renvoie quand le backend l'a associé à l'entrée de session) : la dédup
+  // devient une ÉGALITÉ D'ID, sans fenêtre de temps ni comparaison de contenu.
+  // Absent = message antérieur au lot 2 (ou client qui n'en envoie pas) →
+  // repli sur l'heuristique historique.
+  clientMsgId?: string;
 }
 
 export interface ToolCallInfo {

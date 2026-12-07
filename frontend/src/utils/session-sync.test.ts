@@ -1,6 +1,6 @@
 // Tests P4 : re-qualification de isStreaming depuis la vérité backend.
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { clientTimeZone, fetchProjectSession, mergeServerSessionState, promptMessageType } from "./session-sync.js";
+import { clientTimeZone, fetchProjectSession, mergeServerSessionState, newClientMsgId, promptMessageType } from "./session-sync.js";
 
 describe("promptMessageType", () => {
   it("session idle (backend isStreaming=false) ⇒ pi_prompt", () => {
@@ -87,5 +87,45 @@ describe("fetchProjectSession — garde r.ok (F21)", () => {
   it("réseau en échec → null (aucun throw)", async () => {
     const f = vi.fn(async () => { throw new Error("NetworkError"); });
     await expect(fetchProjectSession("p1", f as unknown as typeof fetch)).resolves.toBeNull();
+  });
+});
+
+// ── LOT 2 : identifiant client d'un message utilisateur ─────────────────────
+// Il part dans pi_prompt/pi_steer et devient l'identité EXACTE de l'envoi
+// (pi_history le renvoie). Deux envois distincts ⇒ deux identifiants distincts.
+describe("newClientMsgId (LOT 2)", () => {
+  it("produit un identifiant opaque non vide, unique à chaque appel", () => {
+    const ids = new Set(Array.from({ length: 50 }, () => newClientMsgId()));
+    expect(ids.size).toBe(50);
+    for (const id of ids) {
+      expect(typeof id).toBe("string");
+      expect(id.length).toBeGreaterThan(8);
+      // Format accepté par la validation backend (sanitizeClientMsgId).
+      expect(id).toMatch(/^[A-Za-z0-9._:-]+$/);
+    }
+  });
+
+  it("utilise crypto.randomUUID quand la plateforme l'expose", () => {
+    const previous = (globalThis as any).crypto;
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: { randomUUID: () => "11111111-2222-4333-8444-555555555555" },
+    });
+    try {
+      expect(newClientMsgId()).toBe("11111111-2222-4333-8444-555555555555");
+    } finally {
+      Object.defineProperty(globalThis, "crypto", { configurable: true, value: previous });
+    }
+  });
+
+  it("repli sans crypto : identifiant horodaté, jamais d'exception", () => {
+    const previous = (globalThis as any).crypto;
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: undefined });
+    try {
+      const id = newClientMsgId();
+      expect(id).toMatch(/^m-[a-z0-9]+-[a-z0-9]+$/);
+    } finally {
+      Object.defineProperty(globalThis, "crypto", { configurable: true, value: previous });
+    }
   });
 });

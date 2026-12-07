@@ -53,6 +53,30 @@ export function clientTimeZone(): string | undefined {
 }
 
 /**
+ * LOT 2 : identifiant UNIQUE d'un message utilisateur, généré côté client.
+ *
+ * Il est joint à `pi_prompt`/`pi_steer`, le backend l'associe à l'entrée de
+ * session créée et le renvoie dans `pi_history` → la confirmation d'un envoi
+ * devient une ÉGALITÉ D'ID (plus de comparaison contenu + horodatage).
+ *
+ * `crypto.randomUUID()` quand la plateforme l'expose (contexte sécurisé), sinon
+ * repli sans dépendance : horodatage base36 + aléa base36 (unicité suffisante
+ * pour une session de navigateur). Jamais d'exception remontée à l'appelant.
+ */
+export function newClientMsgId(): string {
+  try {
+    const c = (globalThis as any)?.crypto;
+    if (c && typeof c.randomUUID === "function") {
+      const uuid = c.randomUUID();
+      if (typeof uuid === "string" && uuid) return uuid;
+    }
+  } catch {
+    // `randomUUID` absent/refusé (contexte non sécurisé) → repli ci-dessous.
+  }
+  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
  * Lit le snapshot de session d'un projet (`GET /api/settings/session`).
  * F21 : une réponse d'ERREUR (`{ error: "…" }`) ne doit JAMAIS être stockée comme
  * « session » (l'en-tête affichait alors des valeurs vides/incohérentes).

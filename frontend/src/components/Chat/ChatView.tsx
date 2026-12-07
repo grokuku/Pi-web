@@ -26,14 +26,14 @@ import { toast } from "../../utils/holaf-toast";
 import { getPreviewMode, openImagePopup } from "../../utils/preview-mode";
 import type { Project } from "../../types";
 import { useChatHistory, convertHistoryToDisplayMessages } from "../../hooks/useChatHistory";
-import { applyPiEvent, appendMessageDedup, findPendingUserMessages, mergeHistoryWithPending, prependHistoryBatch } from "../../utils/pi-events";
+import { applyPiEvent, appendMessageDedup, findPendingUserMessages, mergeHistoryWithPending, prependHistoryBatch, isSnapshotOlderThanLocalUser, mergeSnapshotWithLocalInFlight } from "../../utils/pi-events";
 import { routeSubagentEnvelope, resetSubagentRuns, insertDatedRuns, delegateAnchorTimestamp, useDatedDetachedRuns, useConcurrentWallAnchor, useHasActiveSubAgentRun, SubAgentControlsProvider, type SubagentEnvelope } from "../../stores/subagentRuns";
 import { DatedSubAgentBlock } from "./SubAgentBlock";
 import { DaySeparator } from "./DaySeparator";
 import { withDaySeparators } from "../../utils/day-separator";
 import { loadChatCache, saveChatCache } from "../../utils/chat-local-cache";
 import { resolveScrollAction } from "../../utils/chat-scroll";
-import { promptMessageType, clientTimeZone } from "../../utils/session-sync";
+import { promptMessageType, clientTimeZone, newClientMsgId } from "../../utils/session-sync";
 import { buildProviderErrorRun, groupProviderFailures } from "../../utils/llm-errors";
 import { retryStateFromEvent, type RetryBannerState } from "../../utils/retry-banner";
 import { buildRetrySendArgs } from "../../utils/retry-message";
@@ -502,7 +502,15 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
         clearedAtRef.current = 0;
       }
 
-      const existing = chatHistory.getMessagesFor(pid);
+      // État de RÉFÉRENCE pour la préservation des messages en vol.
+      // PROJET AFFICHÉ : l'état VIVANT (`messagesRef`) est la seule source
+      // fiable — le store `useChatHistory` n'est écrit qu'après un debounce de
+      // 500 ms (et aux finalisations), donc en RETARD pendant un stream. Le
+      // lire ici donnait `pending = []` alors que la bulle optimiste était bien
+      // affichée → `setMessages(mergedDisplay)` écrasait le fil (pi_history est
+      // émis ~2 ms après pi_prompt, AVANT le commit du message).
+      // PROJET NON AFFICHÉ : le store est la seule source (pas de state React).
+      const existing = pid === projectId ? messagesRef.current : chatHistory.getMessagesFor(pid);
       const streamingMsgs = existing.filter(m => m._streaming);
 
       // needsHistory (filet de secours, régression 6210d1c) : un pi_history
@@ -596,14 +604,22 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       });
       // Fusion idempotente + ordre chronologique (cf. mergeHistoryWithPending).
       const mergedDisplay = mergeHistoryWithPending(display, pending);
-      chatHistory.saveMessagesFor(mergedDisplay, pid);
+      // Filet « instantané plus ancien » : si l'instantané ne contient AUCUN
+      // message aussi récent que la dernière bulle user locale en vol, il est
+      // plus ancien que ce qui est affiché (cas mesuré : historique construit
+      // AVANT le commit du message) → on FUSIONNE (dédup existante) au lieu de
+      // remplacer, plutôt que d'effacer la question à l'écran.
+      const finalDisplay = isSnapshotOlderThanLocalUser(display, existing)
+        ? mergeSnapshotWithLocalInFlight(mergedDisplay, existing)
+        : mergedDisplay;
+      chatHistory.saveMessagesFor(finalDisplay, pid);
 
       if (pid === projectId) {
-        setMessages(mergedDisplay);
+        setMessages(finalDisplay);
         // La vérité backend est affichée : le bandeau cache local tombe.
         setLocalCacheOnly(false);
         // Ajustement 2 : feedback si cette resync post-coupure est massive.
-        notifyHistoryResync(existing.length, mergedDisplay.length);
+        notifyHistoryResync(existing.length, finalDisplay.length);
       }
       applyHistoryWindowMeta(msg);
     });
@@ -1149,11 +1165,30 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     }
 
     const isSlash = fullMessage.trim().startsWith("/");
+    // LOT 2 : identifiant UNIQUE de cet envoi, généré AVANT l'affichage de la
+    // bulle optimiste. Il est : (1) l'`id` de la bulle optimiste, (2) envoyé au
+    // backend (pi_prompt/pi_steer) qui l'associe à l'entrée de session créée,
+    // (3) renvoyé dans pi_history → la confirmation est une ÉGALITÉ D'ID (plus
+    // de comparaison contenu + horodatage). Aucun code ne dépend d'un id
+    // NUMÉRIQUE (clés React, blockId, curseur beforeId sont des chaînes) : un
+    // id opaque est sans effet de bord.
+    const clientMsgId = newClientMsgId();
     if (!isSlash) {
       const display = text || (attachmentRefs.length > 0 ? attachmentRefs.map(a => `📎 ${a.name}`).join(", ") : "");
       // (dédup) append avec déduplication par id : évite le doublon message
       // user optimiste / version backend (cf. appendMessageDedup)
-      setMessages(prev => appendMessageDedup(prev, { id:Date.now().toString(), role:"user", content:display, thinking:"", toolCalls:[], timestamp:Date.now(), images:imageAttachments.length>0?imageAttachments:undefined, attachmentRefs:attachmentRefs.length>0?attachmentRefs:undefined }));
+      // (correctif « question disparue ») Le store est écrit DANS LE MÊME
+      // passage que l'affichage : pi_history peut arriver ~2 ms après l'envoi
+      // (construit AVANT le commit backend) et c'est le store qui sert de
+      // source pour préserver les messages en vol — avec le seul debounce de
+      // 500 ms il était encore vide ⇒ bulle effacée. Écriture MÉMOIRE (Map en
+      // ref, cf. useChatHistory.saveMessagesFor) : aucune I/O, aucun coût.
+      const optimisticTs = Date.now();
+      setMessages(prev => {
+        const next = appendMessageDedup(prev, { id: clientMsgId, clientMsgId, role:"user", content:display, thinking:"", toolCalls:[], timestamp: optimisticTs, images:imageAttachments.length>0?imageAttachments:undefined, attachmentRefs:attachmentRefs.length>0?attachmentRefs:undefined });
+        chatHistory.saveMessagesFor(next, projectId);
+        return next;
+      });
     }
 
     // ── Vision dans le contexte (Feature) ──
@@ -1199,7 +1234,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     // `timeZone` : zone IANA du navigateur → le backend formate le repère
     // `[horodatage]` injecté au modèle dans la MÊME zone que l'heure affichée
     // dans le fil (sans quoi le repère suivait l'UTC du conteneur).
-    send({ type:msgType, projectId, message:fullMessage, images: imagesData.length > 0 ? imagesData : undefined, needsHistory: needsHistory || undefined, timeZone: clientTimeZone() });
+    send({ type:msgType, projectId, message:fullMessage, images: imagesData.length > 0 ? imagesData : undefined, needsHistory: needsHistory || undefined, timeZone: clientTimeZone(), clientMsgId });
     // Force-scroll to bottom after sending (instant — critical for streaming)
     // Uses direct scrollTop assignment which is synchronous with DOM layout,
     // unlike smooth scrolling which conflicts with ResizeObserver.
