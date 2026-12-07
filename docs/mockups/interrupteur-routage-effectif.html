@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Interrupteur ROUTING — état EFFECTIF (3 conditions)</title>
+<link rel="stylesheet" href="interrupteur-routage-effectif.css">
+<style>
+  body { padding: 16px; background: var(--bg); color: var(--text); font-family: var(--font-mono, ui-monospace, monospace); }
+  h1 { font-size: 13px; letter-spacing: .08em; color: var(--accent); text-transform: uppercase; margin: 0 0 4px; }
+  h2 { font-size: 11px; letter-spacing: .06em; color: var(--text-bright); text-transform: uppercase; margin: 18px 0 8px; }
+  p.note { font-size: 10px; color: var(--text-dim); margin: 0 0 8px; max-width: 960px; line-height: 1.6; }
+  .light-zone { background: var(--bg); padding: 12px; border: 1px dashed var(--border); margin-top: 18px; }
+  .capture-modal .modal-overlay { position: relative; inset: auto; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; z-index: 1; }
+  .capture-modal .modal-box { position: relative !important; left: auto !important; top: auto !important; width: auto !important; height: auto !important; max-height: none !important; }
+  .modal-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .light-zone .modal-overlay { background: transparent; }
+</style>
+</head>
+<body>
+<h1>Interrupteur ROUTING — il commande les DEUX réglages et décrit l'état EFFECTIF</h1>
+<p class="note">
+  Markup RÉEL du composant <code>ModelQuickSwitch</code> (rendu React puis sérialisé : aucun HTML ré-écrit à la main),
+  classes Tailwind et jetons de thème du projet. « ROUTING · actif » uniquement si les TROIS conditions du routage réel
+  sont réunies : <code>harness.routing.enabled</code> ET kill switch serveur <code>ROUTING_ENABLED</code> ET mode effectif
+  <code>harness</code> — état calculé par le backend (<code>GET …/mode</code> → <code>routingState</code>).
+</p>
+<h2>Barre du haut — thème sombre</h2>
+<div class="space-y-3">
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (a) routage réellement actif (3 conditions vraies)</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-accent bg-hacker-accent/15"><button type="button" data-testid="routing-switch" role="switch" aria-checked="true" aria-label="Routage" aria-disabled="false" title="Désactiver le routage — le sélecteur de modèle décide" class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-accent/60 text-hacker-accent cursor-pointer"><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-accent/30 border-hacker-accent"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-[calc(100%-0.625rem)] bg-hacker-accent"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-accent">ROUTING · actif</span></button><button type="button" data-testid="model-selector" disabled="" aria-disabled="true" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Le routage décide du modèle — désactivez ROUTING pour choisir manuellement" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity opacity-50 cursor-not-allowed text-hacker-text-dim"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (b) mode harness MAIS routing.enabled = false ⇒ PAS « actif »</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-border bg-hacker-bg"><button type="button" data-testid="routing-switch" role="switch" aria-checked="false" aria-label="Routage" aria-disabled="false" title="Activer le routage — les 4 catégories décident du modèle" class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-border/60 text-hacker-text-dim hover:text-hacker-text cursor-pointer"><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-bg border-hacker-border"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-0.5 bg-hacker-text-dim"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-text-dim">ROUTING</span></button><button type="button" data-testid="model-selector" disabled="" aria-disabled="true" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Le routage décide du modèle — désactivez ROUTING pour choisir manuellement" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity opacity-50 cursor-not-allowed text-hacker-text-dim"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (c) kill switch global coupé ⇒ interrupteur DÉSACTIVÉ + explication visible</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-border bg-hacker-bg"><button type="button" data-testid="routing-switch" role="switch" aria-checked="false" aria-label="Routage" aria-disabled="true" title="Routage désactivé globalement par la configuration du serveur (ROUTING_ENABLED=false) — l'interrupteur est sans effet, rien n'est routé." class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-border/60 text-hacker-text-dim opacity-50 cursor-not-allowed" disabled=""><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-bg border-hacker-border"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-0.5 bg-hacker-text-dim"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-text-dim">ROUTING</span></button><span data-testid="routing-blocked-hint" title="Routage désactivé globalement par la configuration du serveur (ROUTING_ENABLED=false) — l'interrupteur est sans effet, rien n'est routé." class="px-1.5 py-1 text-[10px] whitespace-nowrap text-hacker-warn border-r border-hacker-border/60">⚠ désactivé par le serveur</span><button type="button" data-testid="model-selector" disabled="" aria-disabled="true" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Le routage décide du modèle — désactivez ROUTING pour choisir manuellement" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity opacity-50 cursor-not-allowed text-hacker-text-dim"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (d) routage coupé, mode code ⇒ sélecteur actif</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-border bg-hacker-bg"><button type="button" data-testid="routing-switch" role="switch" aria-checked="false" aria-label="Routage" aria-disabled="false" title="Activer le routage — les 4 catégories décident du modèle" class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-border/60 text-hacker-text-dim hover:text-hacker-text cursor-pointer"><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-bg border-hacker-border"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-0.5 bg-hacker-text-dim"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-text-dim">ROUTING</span></button><button type="button" data-testid="model-selector" aria-disabled="false" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Modèle par défaut : c'est lui qui décide (mode code) et le repli d'une catégorie de routage vide" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity cursor-pointer text-hacker-text"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+</div>
+<div class="light-zone light">
+  <h2 style="margin-top:0">Barre du haut — thème clair</h2>
+  <div class="space-y-3">
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (a) routage réellement actif</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-accent bg-hacker-accent/15"><button type="button" data-testid="routing-switch" role="switch" aria-checked="true" aria-label="Routage" aria-disabled="false" title="Désactiver le routage — le sélecteur de modèle décide" class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-accent/60 text-hacker-accent cursor-pointer"><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-accent/30 border-hacker-accent"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-[calc(100%-0.625rem)] bg-hacker-accent"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-accent">ROUTING · actif</span></button><button type="button" data-testid="model-selector" disabled="" aria-disabled="true" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Le routage décide du modèle — désactivez ROUTING pour choisir manuellement" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity opacity-50 cursor-not-allowed text-hacker-text-dim"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (b) mode harness MAIS routing.enabled = false ⇒ PAS « actif »</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-border bg-hacker-bg"><button type="button" data-testid="routing-switch" role="switch" aria-checked="false" aria-label="Routage" aria-disabled="false" title="Activer le routage — les 4 catégories décident du modèle" class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-border/60 text-hacker-text-dim hover:text-hacker-text cursor-pointer"><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-bg border-hacker-border"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-0.5 bg-hacker-text-dim"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-text-dim">ROUTING</span></button><button type="button" data-testid="model-selector" disabled="" aria-disabled="true" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Le routage décide du modèle — désactivez ROUTING pour choisir manuellement" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity opacity-50 cursor-not-allowed text-hacker-text-dim"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (c) kill switch global coupé ⇒ interrupteur DÉSACTIVÉ</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-border bg-hacker-bg"><button type="button" data-testid="routing-switch" role="switch" aria-checked="false" aria-label="Routage" aria-disabled="true" title="Routage désactivé globalement par la configuration du serveur (ROUTING_ENABLED=false) — l'interrupteur est sans effet, rien n'est routé." class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-border/60 text-hacker-text-dim opacity-50 cursor-not-allowed" disabled=""><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-bg border-hacker-border"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-0.5 bg-hacker-text-dim"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-text-dim">ROUTING</span></button><span data-testid="routing-blocked-hint" title="Routage désactivé globalement par la configuration du serveur (ROUTING_ENABLED=false) — l'interrupteur est sans effet, rien n'est routé." class="px-1.5 py-1 text-[10px] whitespace-nowrap text-hacker-warn border-r border-hacker-border/60">⚠ désactivé par le serveur</span><button type="button" data-testid="model-selector" disabled="" aria-disabled="true" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Le routage décide du modèle — désactivez ROUTING pour choisir manuellement" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity opacity-50 cursor-not-allowed text-hacker-text-dim"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+  <div class="border border-hacker-border rounded overflow-hidden">
+    <div class="bg-hacker-surface border-b border-hacker-border flex items-center gap-2 px-3 py-2 h-10 overflow-hidden">
+      <span class="text-[11px] font-bold tracking-wide text-hacker-text-dim">PI-WEB</span>
+      <span class="text-[10px] text-hacker-text-dim">· (d) routage coupé, mode code</span>
+      <div class="flex-1"></div>
+      <div data-testid="model-routing-control" class="flex items-center min-w-0 border rounded transition-all border-hacker-border bg-hacker-bg"><button type="button" data-testid="routing-switch" role="switch" aria-checked="false" aria-label="Routage" aria-disabled="false" title="Activer le routage — les 4 catégories décident du modèle" class="flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors border-hacker-border/60 text-hacker-text-dim hover:text-hacker-text cursor-pointer"><span aria-hidden="true" class="relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 bg-hacker-bg border-hacker-border"><span class="absolute top-0.5 w-2 h-2 rounded-full transition-all left-0.5 bg-hacker-text-dim"></span></span><span class="text-xs font-bold tracking-wide whitespace-nowrap text-hacker-text-dim">ROUTING</span></button><button type="button" data-testid="model-selector" aria-disabled="false" aria-expanded="false" aria-haspopup="menu" aria-label="Modèle par défaut" title="Modèle par défaut : c'est lui qui décide (mode code) et le repli d'une catégorie de routage vide" class="flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity cursor-pointer text-hacker-text"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" class="w-3.5 h-3.5 shrink-0" fill="currentColor"><path fill-rule="evenodd" d="
+          M165.29 165.29
+          H517.36
+          V400
+          H400
+          V517.36
+          H282.65
+          V634.72
+          H165.29
+          Z
+          M282.65 282.65
+          V400
+          H400
+          V282.65
+          Z
+        "></path><path d="M517.36 400 H634.72 V634.72 H517.36 Z"></path></svg><span class="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">Modèle par défaut</span><span class="text-xs max-w-[9rem] truncate">Qwen4 35B Balanced</span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-hacker-text-dim shrink-0 transition-transform " aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"></polyline></svg></button><button type="button" data-testid="routing-config-button" aria-label="Configurer le routage" title="Configurer le routage" class="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button></div>
+      <div class="w-px h-4 bg-hacker-border"></div>
+      <span class="text-[10px] text-hacker-text-dim">PI · TERM · FILES · SKILLS</span>
+    </div>
+  </div>
+  </div>
+</div>
+</body>
+</html>

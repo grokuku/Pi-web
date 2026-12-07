@@ -6,13 +6,37 @@ import { PiLogo } from "../common/PiLogo";
 import { useTranslation } from "../../i18n";
 import { useAnchorPosition } from "../../hooks/useAnchorPosition";
 import { RoutingConfigModal } from "../Modals/RoutingConfigModal";
-import { thinkingLevelsForModel, clampThinkingLevel, resolveModelCapability } from "../../types";
-import type { ModelLibrary, RegisteredModel, AgentMode, ProjectModeConfig, ProviderConfig, RoutingConfig } from "../../types";
+import { toast } from "../../utils/holaf-toast";
+import { thinkingLevelsForModel, clampThinkingLevel, resolveModelCapability, DEFAULT_ROUTING_CONFIG } from "../../types";
+import type { ModelLibrary, RegisteredModel, AgentMode, ProjectModeConfig, ProjectModeState, ProviderConfig, RoutingConfig } from "../../types";
 
-const MODE_CONFIG: Record<string, { icon: React.ReactNode; label: string; color: string; activeBg: string; activeBorder: string }> = {
-  code:   { icon: <PiLogo className="w-3.5 h-3.5 inline" />, label: "DEFAULT",  color: "text-hacker-accent",   activeBg: "bg-hacker-accent/20", activeBorder: "border-hacker-accent" },
-  harness: { icon: "🏭", label: "ROUTING", color: "text-hacker-accent", activeBg: "bg-hacker-accent/20", activeBorder: "border-hacker-accent" },
-};
+/**
+ * UN SEUL contrôle dans la barre du haut : interrupteur ROUTING + sélecteur de
+ * modèle (les deux anciens chips « Modèle par défaut » et « ROUTING » ont été
+ * fusionnés).
+ *
+ * | Interrupteur | Mode du projet | Qui décide du modèle |
+ * |---|---|---|
+ * | OFF (défaut) | `code` | le SÉLECTEUR (actif) |
+ * | ON | `harness` | le ROUTAGE seul — le sélecteur est GRISÉ (visible, non cliquable) |
+ *
+ * Source de vérité de l'interrupteur : l'ÉTAT EFFECTIF du routage — les TROIS
+ * conditions que le moteur applique réellement, calculées par le backend
+ * (`GET /api/model-library/projects/:id/mode` → `routingState`) :
+ *   1. `harness.routing.enabled` du projet (écrit par CET interrupteur) ;
+ *   2. kill switch serveur (`ROUTING_ENABLED`) ;
+ *   3. mode effectif `harness` (le moteur n'applique rien hors harness).
+ * L'interrupteur affiche « ROUTING · actif » UNIQUEMENT si les trois sont vrais :
+ * il ne peut donc jamais annoncer un routage qui ne route pas.
+ *
+ * Il écrit les DEUX réglages : `routing.enabled` (route de configuration du
+ * routage) PUIS le mode (bascule WebSocket).
+ */
+
+/** Mode « le sélecteur décide » (modèle par défaut du projet). */
+const SELECTOR_MODE: AgentMode = "code";
+/** Mode « le routage décide » (les 4 catégories s'appliquent). */
+const ROUTING_MODE: AgentMode = "harness";
 
 interface Props {
   activeMode?: string;
@@ -26,20 +50,19 @@ interface Props {
 
 export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersion, onModeSwitch, onModelApplied, session }: Props) {
   const { t } = useTranslation();
-  const [openMode, setOpenMode] = useState<AgentMode | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [library, setLibrary] = useState<ModelLibrary | null>(null);
   const [providers, setProviders] = useState<ProviderConfig[]>([]);
   const [showRoutingConfig, setShowRoutingConfig] = useState(false);
+  /** État EFFECTIF du routage pour le projet actif (route existante GET .../mode). */
+  const [modeState, setModeState] = useState<ProjectModeState | null>(null);
+  /** Bascule en cours : évite un double envoi (aller-retour réseau). */
+  const [switching, setSwitching] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  // Réf. des boutons par mode (pour calculer la position du dropdown porté)
-  // Ancre du menu déroulant : conteneur du chip (et non plus un <button> qui
-  // enveloppait une zone cliquable imbriquée — HTML invalide, focus clavier
-  // peu fiable). Voir F18 : chaque zone interactive est un VRAI <button>.
-  const buttonRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const dropdownRef = useRef<HTMLDivElement>(null);
-  // Position « fixed » du dropdown porté — recalculée au clic, au scroll et au
+  // Position « fixed » du menu porté — recalculée au clic, au scroll et au
   // resize tant que le menu est ouvert (pattern useAnchorPosition).
-  const pos = useAnchorPosition(() => (openMode ? buttonRefs.current[openMode] : null), !!openMode, 4, openMode ?? "none");
+  const pos = useAnchorPosition(() => ref.current, menuOpen, 4, menuOpen ? "default-model" : "none");
 
   const loadLibrary = useCallback(async () => {
     try {
@@ -63,20 +86,57 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
   // Reload when models change externally (e.g. from ModelLibraryModal)
   useEffect(() => { loadLibrary(); }, [modelChangeVersion, loadLibrary]);
 
-  // Close on click outside — vérifie à la fois le bouton (ref) et le dropdown
+  /**
+   * Relit l'état EFFECTIF du routage du projet actif : route EXISTANTE
+   * `GET /api/model-library/projects/:id/mode`, qui renvoie `routingState`
+   * (les 3 conditions + `active`, calculé par le backend — aucune duplication de
+   * logique ici). En cas d'échec, l'état est remis à `null` : l'interrupteur
+   * n'affirme alors PAS être actif (jamais un état inventé).
+   */
+  const loadModeState = useCallback(async () => {
+    if (!activeProjectId) { setModeState(null); return; }
+    try {
+      const res = await fetch(`/api/model-library/projects/${activeProjectId}/mode`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setModeState(data && typeof data === "object" ? (data as ProjectModeState) : null);
+    } catch (e) {
+      console.error("[ModelQuickSwitch] Failed to load routing state:", e);
+      setModeState(null);
+    }
+  }, [activeProjectId]);
+
+  // Relecture au changement de projet, après une modification de modèles, et
+  // quand le mode effectif bouge (bascule WebSocket) : l'affichage suit l'état
+  // réel, jamais l'intention.
+  useEffect(() => { loadModeState(); }, [loadModeState, modelChangeVersion, activeMode]);
+
+  // Close on click outside — vérifie à la fois le groupe (ref) et le dropdown
   // porté dans <body> (pattern MobileHeaderMenu).
   useEffect(() => {
-    if (!openMode) return;
+    if (!menuOpen) return;
     const handleClick = (e: MouseEvent) => {
       const target = e.target as Node;
       const inside =
         (ref.current && ref.current.contains(target)) ||
         (dropdownRef.current && dropdownRef.current.contains(target));
-      if (!inside) setOpenMode(null);
+      if (!inside) setMenuOpen(false);
     };
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
-  }, [openMode]);
+  }, [menuOpen]);
+
+  // État de l'interrupteur = ÉTAT EFFECTIF calculé par le backend (les 3
+  // conditions). `harness.enabled` n'y entre pas : ce n'est pas ce que lit le
+  // moteur. Tant que l'état n'est pas connu (chargement, erreur réseau),
+  // l'interrupteur n'est PAS allumé : on n'annonce jamais « actif » à l'aveugle.
+  const routingState = modeState?.routingState ?? null;
+  const routingOn = routingState?.active === true;
+  /** Kill switch GLOBAL coupé côté serveur : l'interrupteur n'a aucun effet. */
+  const routingBlocked = routingState?.globalEnabled === false;
+  // Sélecteur grisé : décidé par le MODE (harnais = le routage ou les catégories
+  // choisissent le modèle, jamais le sélecteur « modèle par défaut »).
+  const selectorLocked = activeMode === ROUTING_MODE;
 
   // Get project mode config
   const pm: ProjectModeConfig = activeProjectId
@@ -96,31 +156,111 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
     return library?.models[0] || null;
   };
 
-  const [compactConfirm, setCompactConfirm] = useState<{ mode: AgentMode; modelId: string; currentTokens: number; newWindow: number } | null>(null);
+  // Modèle affiché par le sélecteur = MODÈLE PAR DÉFAUT du projet (mode code).
+  // C'est aussi le repli explicite d'une catégorie de routage vide (backend :
+  // pickRoutingDefaultModel → projectModes[<id>].code.modelId).
+  const defaultModel = getModelForMode(SELECTOR_MODE);
 
-  const handleSelectModel = async (mode: AgentMode, modelId: string) => {
+  const [compactConfirm, setCompactConfirm] = useState<{ modelId: string; currentTokens: number; newWindow: number } | null>(null);
+
+  /**
+   * Lit la configuration de mode COMPLÈTE du projet (route existante).
+   * Lève en cas d'échec : on refuse alors d'écrire plutôt que d'envoyer une
+   * config partielle (la route REMPLACE le bloc `harness.routing` entier — un
+   * objet incomplet effacerait les 4 catégories).
+   */
+  const fetchModeState = useCallback(async (projectId: string): Promise<ProjectModeState | null> => {
+    const res = await fetch(`/api/model-library/projects/${projectId}/mode`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return data && typeof data === "object" ? (data as ProjectModeState) : null;
+  }, []);
+
+  /**
+   * Interrupteur ROUTING = SEUL contrôle de l'état du routage.
+   *
+   * Il écrit les DEUX réglages, par deux chemins EXISTANTS (aucune route neuve) :
+   *   1. `harness.routing.enabled` via `PUT /api/model-library/projects/:id/mode`
+   *      (la route que la modale « Configuration du routage » utilise déjà),
+   *      corps `{ mode: "harness", routing: { ...config, enabled } }` — ici
+   *      `mode: "harness"` n'est QUE le garde d'acceptation de `routing` par la
+   *      route : elle ne persiste pas le mode actif ;
+   *   2. le MODE effectif via le `mode_switch` WebSocket (`applyModeToSession` →
+   *      `setProjectActiveMode`) : c'est lui qui fait ROUTER, le moteur
+   *      n'appliquant le routage qu'en mode `harness`.
+   *
+   * ORDRE (config AVANT mode, dans les deux sens) : en ON, le mode ne devient
+   * `harness` qu'une fois la config armée → aucune fenêtre où le mode route
+   * alors que `routing.enabled` est encore faux (le moteur ne peut donc jamais
+   * router « à moitié ») ; en OFF, on coupe d'abord la config puis on quitte le
+   * mode harness, donc on ne peut pas non plus afficher « actif » entre-temps.
+   *
+   * ÉCHEC : si la lecture ou l'écriture de config échoue, le MODE n'est PAS
+   * basculé (aucun effet partiel) et l'état est relu du backend — l'interrupteur
+   * affiche l'état réel, pas l'intention. Si la bascule de mode n'aboutit pas,
+   * `routingState.active` reste faux (mode non-harness) : l'écran ne ment pas.
+   */
+  const handleToggleRouting = async () => {
+    if (!activeProjectId || switching) return;
+    // Kill switch serveur : l'interrupteur est désactivé, rien à envoyer.
+    if (routingBlocked) return;
+    const nextOn = !routingOn;
+    setSwitching(true);
+    try {
+      // 1) `routing.enabled` D'ABORD, sur la config COMPLÈTE (relue juste avant).
+      const current = await fetchModeState(activeProjectId);
+      const baseRouting: RoutingConfig = current?.harness?.routing ?? DEFAULT_ROUTING_CONFIG;
+      const res = await fetch(`/api/model-library/projects/${activeProjectId}/mode`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: ROUTING_MODE,
+          routing: { ...baseRouting, enabled: nextOn },
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      // 2) PUIS le mode effectif (WebSocket) — jamais l'inverse.
+      onModeSwitch?.(nextOn ? ROUTING_MODE : SELECTOR_MODE);
+      await loadLibrary();
+      await loadModeState();
+      onModelApplied?.();
+    } catch (e: any) {
+      console.error("[ModelQuickSwitch] Failed to toggle routing:", e);
+      toast(t('modelSwitch.routingToggleError'), "error");
+      // Aucune bascule partielle : on relit l'état réel (l'écriture a pu aboutir
+      // côté serveur avant une erreur réseau).
+      await loadModeState();
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const handleSelectModel = async (modelId: string) => {
     if (!activeProjectId) return;
     // Check context window size
     const targetModel = library?.models.find(m => m.id === modelId);
     const currentTokens = session?.contextUsage?.tokens;
     if (targetModel?.contextWindow && currentTokens && currentTokens > targetModel.contextWindow) {
       // Show confirmation dialog
-      setCompactConfirm({ mode, modelId, currentTokens, newWindow: targetModel.contextWindow });
+      setCompactConfirm({ modelId, currentTokens, newWindow: targetModel.contextWindow });
       return;
     }
     // No conflict — switch immediately
-    await doSwitchModel(mode, modelId, false);
-    setOpenMode(null);
+    await doSwitchModel(modelId, false);
+    setMenuOpen(false);
   };
 
   /** Actually perform the model switch, optionally with compactToFit */
-  const doSwitchModel = async (mode: AgentMode, modelId: string, compactToFit: boolean) => {
+  const doSwitchModel = async (modelId: string, compactToFit: boolean) => {
     if (!activeProjectId) return;
     try {
       await fetch(`/api/model-library/projects/${activeProjectId}/mode`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, modelId, compactToFit }),
+        body: JSON.stringify({ mode: SELECTOR_MODE, modelId, compactToFit }),
       });
       await loadLibrary();
       onModelApplied?.();
@@ -144,41 +284,16 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
     } catch (e) { console.error("[ModelQuickSwitch] Failed to set model thinking:", e); }
   };
 
-  const handleToggleMode = async (e: React.MouseEvent, mode: "harness") => {
-    e.stopPropagation();
-    if (!activeProjectId) return;
-    const modeCfg = (pm as any)[mode] as { enabled: boolean };
-    const newEnabled = !modeCfg.enabled;
-    try {
-      await fetch(`/api/model-library/projects/${activeProjectId}/mode`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, enabled: newEnabled }),
-      });
-      await loadLibrary();
-      onModelApplied?.();
-
-      // Si on active HARNESS, basculer aussi vers ce mode
-      if (mode === "harness" && newEnabled) {
-        onModeSwitch?.(mode);
-      }
-
-      // If disabling and was active, switch back to code
-      if (!newEnabled && activeMode === mode) {
-        onModeSwitch?.("code");
-      }
-    } catch (e) { console.error("[ModelQuickSwitch] Failed to toggle mode:", e); }
-  };
-
-  const handleChipClick = (mode: AgentMode) => {
-    if (openMode === mode) { setOpenMode(null); return; }
+  const handleOpenMenu = () => {
+    // Mode harness ⇒ sélecteur GRISÉ : le clic n'ouvre rien (le routage ou les
+    // catégories décident, jamais le sélecteur).
+    if (selectorLocked) return;
+    if (menuOpen) { setMenuOpen(false); return; }
     // Re-fetch des providers à l'ouverture du dropdown : la liste n'est chargée
     // qu'au mount du composant, donc sans ce refresh elle resterait obsolète
-    // après un renommage de provider (ex. « llamaCPP boulot (need VPN actif) »).
+    // après un renommage de provider.
     loadProviders();
-    // La position du dropdown est calculée par useAnchorPosition à l'ouverture
-    // (et re-suivie au scroll/resize), depuis le bouton du mode cliqué.
-    setOpenMode(mode);
+    setMenuOpen(true);
   };
 
   const getShortModelName = (model: RegisteredModel | null): string => {
@@ -197,188 +312,209 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
     return name.slice(0, 12) + "…";
   };
 
-  const modes: AgentMode[] = ["code", "harness"];
-
   return (
     <>
-    <div ref={ref} className="flex items-center gap-1.5 min-w-0">
-      {modes.map((mode) => {
-        const cfg = MODE_CONFIG[mode];
-        const model = getModelForMode(mode);
-        const isCode = mode === "code";
-        const modeCfg = mode !== "code" ? (pm as any)[mode] : null;
-        const isEnabled = isCode || (modeCfg?.enabled ?? false);
-        const isActive = activeMode === mode && isEnabled;
-        const isDropdownOpen = openMode === mode;
+    {/* UN SEUL groupe : interrupteur ROUTING + sélecteur de modèle (+ accès à la
+        configuration du routage, toujours atteignable même sélecteur grisé). */}
+    <div
+      ref={ref}
+      data-testid="model-routing-control"
+      className={`flex items-center min-w-0 border rounded transition-all ${
+        routingOn
+          ? "border-hacker-accent bg-hacker-accent/15"
+          : "border-hacker-border bg-hacker-bg"
+      }`}
+    >
+      {/* ── Interrupteur ROUTING ────────────────────────────────────────────
+          VRAI <button role="switch" aria-checked> (jamais un <div> cliquable :
+          état exposé aux lecteurs d'écran + pilotable au clavier).
+          `aria-checked` = ÉTAT EFFECTIF : « actif » seulement si la config du
+          projet est armée ET le kill switch serveur ouvert ET le mode harness.
+          Kill switch global coupé ⇒ `disabled` + explication (seul cas où
+          l'utilisateur ne peut rien faire : il doit le savoir). */}
+      <button
+        type="button"
+        data-testid="routing-switch"
+        role="switch"
+        aria-checked={routingOn}
+        aria-label={t('modelSwitch.routingSwitchAria')}
+        disabled={routingBlocked}
+        aria-disabled={routingBlocked}
+        title={
+          routingBlocked
+            ? t('modelSwitch.routingBlockedGlobal')
+            : routingOn
+            ? t('modelSwitch.routingDisable')
+            : t('modelSwitch.routingEnable')
+        }
+        onClick={handleToggleRouting}
+        className={`flex items-center gap-1.5 pl-1.5 pr-2 py-1 border-r transition-colors ${
+          routingBlocked
+            ? "border-hacker-border/60 text-hacker-text-dim opacity-50 cursor-not-allowed"
+            : routingOn
+            ? "border-hacker-accent/60 text-hacker-accent cursor-pointer"
+            : "border-hacker-border/60 text-hacker-text-dim hover:text-hacker-text cursor-pointer"
+        }`}
+      >
+        {/* Piste + bouton : état visuel net (allumé = accent, éteint = gris). */}
+        <span
+          aria-hidden="true"
+          className={`relative inline-block w-6 h-3 rounded-full border transition-colors shrink-0 ${
+            routingOn ? "bg-hacker-accent/30 border-hacker-accent" : "bg-hacker-bg border-hacker-border"
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 w-2 h-2 rounded-full transition-all ${
+              routingOn ? "left-[calc(100%-0.625rem)] bg-hacker-accent" : "left-0.5 bg-hacker-text-dim"
+            }`}
+          />
+        </span>
+        <span className={`text-xs font-bold tracking-wide whitespace-nowrap ${routingOn ? "text-hacker-accent" : "text-hacker-text-dim"}`}>
+          {routingOn ? t('modelSwitch.routingOn') : t('modelSwitch.routingOff')}
+        </span>
+      </button>
 
-        // Visual states
-        const isHarnessActive = pm.harness.enabled && (activeMode === "harness");
-        const isOverridden = !isCode && (isHarnessActive && mode !== "harness");
-        // Seul le mode actif doit être visuellement allumé — pas juste "enabled"
-        const isVisuallyActive = isActive;
+      {/* Marqueur VISIBLE du kill switch serveur : l'explication ne peut pas
+          vivre uniquement dans une info-bulle (l'utilisateur ne doit pas avoir à
+          survoler un interrupteur grisé pour comprendre qu'il ne peut rien). */}
+      {routingBlocked && (
+        <span
+          data-testid="routing-blocked-hint"
+          title={t('modelSwitch.routingBlockedGlobal')}
+          className="px-1.5 py-1 text-[10px] whitespace-nowrap text-hacker-warn border-r border-hacker-border/60"
+        >
+          ⚠ {t('modelSwitch.routingBlockedShort')}
+        </span>
+      )}
 
-        return (
-          <div key={mode} className="relative">
-            {/* Chip : conteneur neutre + DEUX boutons réels (toggle ON/OFF et
-                sélecteur de modèle). Avant : un <div role="button"> imbriqué
-                dans un <button> — HTML invalide et zone inaccessible au clavier. */}
-            <div
-              ref={(el) => { buttonRefs.current[mode] = el; }}
-              className={`flex items-center border rounded transition-all ${
-                isVisuallyActive
-                  ? `${cfg.activeBg} ${cfg.activeBorder} ${cfg.color}`
-                  : isOverridden
-                  ? "bg-hacker-bg border-hacker-border/50 text-hacker-text-dim/50"
-                  : isEnabled
-                  ? "bg-hacker-bg border-hacker-border text-hacker-text-dim"
-                  : "bg-hacker-bg border-hacker-border/40 text-hacker-text-dim/50"
-              }`}
-            >
-              {/* ON/OFF toggle zone (left part of chip) */}
-              {!isCode && (
-                <button
-                  type="button"
-                  onClick={(e) => handleToggleMode(e, mode as "harness")}
-                  aria-pressed={isEnabled}
-                  aria-label={isEnabled ? t('modelSwitch.disable', t('modelSwitch.' + mode)) : t('modelSwitch.enable', t('modelSwitch.' + mode))}
-                  className={`px-2 py-1 border-r transition-colors cursor-pointer ${
-                    isEnabled
-                      ? `border-hacker-border/60 ${cfg.color}`
-                      : "border-hacker-border/20 text-hacker-text-dim/30 hover:text-hacker-text-dim"
-                  }`}
-                  title={isEnabled ? t('modelSwitch.disable', t('modelSwitch.' + mode)) : t('modelSwitch.enable', t('modelSwitch.' + mode))}
-                >
-                  <HolafIcon name="power" size={10} />
-                </button>
-              )}
+      {/* ── Sélecteur de modèle (modèle par défaut) ────────────────────────
+          Grisé en mode harness : le routage (ou les catégories) décide, le
+          sélecteur « modèle par défaut » ne s'applique qu'en mode code.
+          VISIBLE, mais disabled + aria-disabled + curseur interdit + aspect
+          estompé (lisible) + info-bulle. */}
+      <button
+        type="button"
+        data-testid="model-selector"
+        onClick={handleOpenMenu}
+        disabled={selectorLocked}
+        aria-disabled={selectorLocked}
+        aria-expanded={menuOpen}
+        aria-haspopup="menu"
+        aria-label={t('modelSwitch.code')}
+        title={selectorLocked ? t('modelSwitch.selectorLockedByRouting') : t('modelSwitch.selectorHint')}
+        className={`flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity ${
+          selectorLocked
+            ? "opacity-50 cursor-not-allowed text-hacker-text-dim"
+            : "cursor-pointer text-hacker-text"
+        }`}
+      >
+        <PiLogo className="w-3.5 h-3.5 shrink-0" />
+        <span className="text-xs font-bold tracking-wide text-hacker-text-dim shrink-0 hidden lg:inline">
+          {t('modelSwitch.code')}
+        </span>
+        <span className="text-xs max-w-[9rem] truncate">{getShortModelName(defaultModel)}</span>
+        <HolafIcon
+          name="chevron-down"
+          size={10}
+          className={`text-hacker-text-dim shrink-0 transition-transform ${menuOpen ? "rotate-180" : ""}`}
+        />
+      </button>
 
-              <button
-                type="button"
-                onClick={() => handleChipClick(mode)}
-                aria-expanded={isDropdownOpen}
-                aria-haspopup="menu"
-                className={`flex items-center gap-1.5 px-2 py-1 cursor-pointer ${
-                  isVisuallyActive ? "" : isOverridden ? "opacity-40" : ""
-                }`}
-              >
-                <span className={`text-xs ${isVisuallyActive ? cfg.color : ""}`}>{cfg.icon}</span>
-                <span className={`text-xs font-bold tracking-wide ${
-                  isVisuallyActive ? cfg.color : "text-hacker-text-dim"
-                }`}>
-                  {t('modelSwitch.' + mode)}
-                </span>
-                {isVisuallyActive && (
-                  <span className="text-xs text-hacker-text-dim max-w-[9rem] truncate">{getShortModelName(model)}</span>
-                )}
-                <HolafIcon name="chevron-down" size={10} className={`text-hacker-text-dim transition-transform ${isDropdownOpen ? "rotate-180" : ""}`} />
-              </button>
-            </div>
-
-            {/* Dropdown — porté dans <body> en position FIXED (calculée depuis
-                le bouton) pour éviter le clipping par le header (h-10 +
-                overflow-x-auto). z-index 60 au-dessus du drawer z-50 / overlay z-40. */}
-            {isDropdownOpen && pos && createPortal(
-              <div
-                ref={dropdownRef}
-                style={{ position: "fixed", top: pos.top, right: pos.right, zIndex: 60 }}
-                className="w-[350px] bg-hacker-surface border border-hacker-border-bright shadow-lg"
-              >
-                {/* Header */}
-                <div className="flex items-center justify-between px-3 py-1.5 bg-hacker-bg/50 border-b border-hacker-border/50">
-                  <span className={`text-xs font-bold tracking-wider ${isEnabled ? cfg.color : "text-hacker-text-dim"}`}>
-                    {cfg.icon} {t('modelSwitch.' + mode)} {isCode ? t('modelSwitch.alwaysOn') : isEnabled ? "● ON" : "○ OFF"}
-                  </span>
-                </div>
-
-                {/* Modèle : affiché pour tous les modes (code ET harness/orchestrateur). */}
-                {mode === "harness" && (
-                  <div className="px-3 py-1.5 text-[11px] text-hacker-text-dim border-b border-hacker-border/30">
-                    Orchestrateur — les fonctions utilisent les modèles du routage (⚙ ci-dessous)
-                  </div>
-                )}
-                {library && library.models.length > 0 ? (
-                  <div className="max-h-[300px] overflow-y-auto">
-                    {[...library.models].sort((a, b) => a.name.localeCompare(b.name)).map((m) => {
-                      const isModelSelected = m.id === (pm as any)[mode]?.modelId;
-                      const isDefault = m.id === library.defaultModelId;
-                      // Niveaux PROPOSÉS limités à ceux déclarés par le provider (info
-                      // inconnue = tous les niveaux). Voir thinkingLevelsForModel.
-                      const levels = thinkingLevelsForModel(m);
-                      // Niveau enregistré devenu indisponible → ramené à « défaut » (clamp).
-                      const selectedThinking = clampThinkingLevel(m.thinkingLevel, levels) ?? "";
-                      return (
-                        <div
-                          key={m.id}
-                          className={`flex items-center gap-1 pr-2 ${isModelSelected ? "bg-hacker-accent/10" : "hover:bg-hacker-border/30"}`}
-                        >
-                          <button
-                            onClick={() => handleSelectModel(mode, m.id)}
-                            className={`flex-1 min-w-0 text-left pl-3 py-1 text-xs flex items-center gap-1.5 ${
-                              isModelSelected
-                                ? cfg.color
-                                : "text-hacker-text-dim hover:text-hacker-text"
-                            }`}>
-                            <HolafIcon name="star" size={8} className={isDefault ? "text-hacker-accent fill-hacker-accent shrink-0" : "text-transparent shrink-0"} />
-                            <span className="truncate flex-1">{m.name}</span>
-                            {m.providerId && getProviderName(m.providerId) && <span className="text-[10px] text-hacker-text-dim shrink-0 hidden sm:inline">({getProviderName(m.providerId)})</span>}
-                            <span className="flex items-center gap-1 shrink-0">{resolveModelCapability(m, "vision") && <span className="text-[10px]" title="Vision">👁️</span>}{resolveModelCapability(m, "reasoning") && <span className="text-[10px]" title="Reasoning">🧠</span>}<span className="text-[8px] text-hacker-text-dim/60" title="Context window">{fmtCtx(m.contextWindow)}</span></span>
-                            {isModelSelected && <span className={`${cfg.color} text-[10px] shrink-0`}>●</span>}
-                          </button>
-                          {/* Niveau de réflexion DÉFAUT du modèle (mode harness uniquement —
-                              les catégories de routage peuvent le surcharger). */}
-                          {mode === "harness" && (
-                            <select
-                              value={selectedThinking}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => handleSetModelThinking(m.id, e.target.value || null)}
-                              aria-label={`${t('modelSwitch.thinkingByModel')} — ${m.name}`}
-                              title={t('modelSwitch.thinkingByModel')}
-                              className="w-[86px] shrink-0 bg-hacker-bg border border-hacker-border text-hacker-text-bright text-[10px] px-1 py-0.5 rounded focus:border-hacker-accent outline-none"
-                            >
-                              <option value="">{t('modelSwitch.thinkingDefault')}</option>
-                              {levels.map(level => (
-                                <option key={level} value={level}>{t(`routingModal.thinkingLevels.${level}`)}</option>
-                              ))}
-                            </select>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="px-3 py-1.5 text-[11px] text-hacker-text-dim italic">
-                    No models configured
-                  </div>
-                )}
-
-                {/* Switch to mode button (if enabled and not active) */}
-                {isEnabled && !isActive && model && (
-                  <button
-                    onClick={() => { onModeSwitch?.(mode); setOpenMode(null); }}
-                    className={`w-full text-left px-3 py-1.5 text-xs ${cfg.color} font-bold border-t border-hacker-border/30 hover:bg-hacker-accent/5`}>
-                    → {t('modelSwitch.switchTo', t('modelSwitch.' + mode))}
-                  </button>
-                )}
-
-                {/* Bouton de configuration du routage */}
-                {mode === "harness" && (
-                  <button
-                    onClick={() => { setShowRoutingConfig(true); setOpenMode(null); }}
-                    className="w-full text-left px-3 py-1.5 text-xs text-hacker-text-dim border-t border-hacker-border/30 hover:bg-hacker-accent/5 flex items-center gap-1.5"
-                  >
-                    <HolafIcon name="gear" size={10} />
-                    ⚙ CONFIGURER LE ROUTAGE
-                  </button>
-                )}
-
-              </div>,
-              document.body
-            )}
-          </div>
-        );
-      })}
-
+      {/* ── Configuration du routage : toujours atteignable (le sélecteur grisé
+          ne doit pas rendre les réglages inaccessibles). ── */}
+      <button
+        type="button"
+        data-testid="routing-config-button"
+        onClick={() => setShowRoutingConfig(true)}
+        aria-label={t('modelSwitch.routingConfig')}
+        title={t('modelSwitch.routingConfig')}
+        className="px-1.5 py-1 border-l border-hacker-border/60 text-hacker-text-dim hover:text-hacker-accent cursor-pointer"
+      >
+        <HolafIcon name="gear" size={10} />
+      </button>
     </div>
+
+    {/* Dropdown — porté dans <body> en position FIXED (calculée depuis le
+        groupe) pour éviter le clipping par le header (h-10 +
+        overflow-x-auto). z-index 60 au-dessus du drawer z-50 / overlay z-40. */}
+    {menuOpen && pos && !selectorLocked && createPortal(
+      <div
+        ref={dropdownRef}
+        style={{ position: "fixed", top: pos.top, right: pos.right, zIndex: 60 }}
+        className="w-[350px] bg-hacker-surface border border-hacker-border-bright shadow-lg"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-3 py-1.5 bg-hacker-bg/50 border-b border-hacker-border/50">
+          <span className="text-xs font-bold tracking-wider text-hacker-accent flex items-center gap-1.5">
+            <PiLogo className="w-3 h-3 inline" /> {t('modelSwitch.code')}
+          </span>
+          <span className="text-[10px] text-hacker-text-dim">{t('modelSwitch.selectorHint')}</span>
+        </div>
+
+        {library && library.models.length > 0 ? (
+          <div className="max-h-[300px] overflow-y-auto">
+            {[...library.models].sort((a, b) => a.name.localeCompare(b.name)).map((m) => {
+              const isModelSelected = m.id === (pm as any)[SELECTOR_MODE]?.modelId;
+              const isDefault = m.id === library.defaultModelId;
+              // Niveaux PROPOSÉS limités à ceux déclarés par le provider (info
+              // inconnue = tous les niveaux). Voir thinkingLevelsForModel.
+              const levels = thinkingLevelsForModel(m);
+              // Niveau enregistré devenu indisponible → ramené à « défaut » (clamp).
+              const selectedThinking = clampThinkingLevel(m.thinkingLevel, levels) ?? "";
+              return (
+                <div
+                  key={m.id}
+                  className={`flex items-center gap-1 pr-2 ${isModelSelected ? "bg-hacker-accent/10" : "hover:bg-hacker-border/30"}`}
+                >
+                  <button
+                    onClick={() => handleSelectModel(m.id)}
+                    className={`flex-1 min-w-0 text-left pl-3 py-1 text-xs flex items-center gap-1.5 ${
+                      isModelSelected
+                        ? "text-hacker-accent"
+                        : "text-hacker-text-dim hover:text-hacker-text"
+                    }`}>
+                    <HolafIcon name="star" size={8} className={isDefault ? "text-hacker-accent fill-hacker-accent shrink-0" : "text-transparent shrink-0"} />
+                    <span className="truncate flex-1">{m.name}</span>
+                    {m.providerId && getProviderName(m.providerId) && <span className="text-[10px] text-hacker-text-dim shrink-0 hidden sm:inline">({getProviderName(m.providerId)})</span>}
+                    <span className="flex items-center gap-1 shrink-0">{resolveModelCapability(m, "vision") && <span className="text-[10px]" title="Vision">👁️</span>}{resolveModelCapability(m, "reasoning") && <span className="text-[10px]" title="Reasoning">🧠</span>}<span className="text-[8px] text-hacker-text-dim/60" title="Context window">{fmtCtx(m.contextWindow)}</span></span>
+                    {isModelSelected && <span className="text-hacker-accent text-[10px] shrink-0">●</span>}
+                  </button>
+                  {/* Niveau de réflexion DÉFAUT du modèle (les catégories de
+                      routage peuvent le surcharger). */}
+                  <select
+                    value={selectedThinking}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => handleSetModelThinking(m.id, e.target.value || null)}
+                    aria-label={`${t('modelSwitch.thinkingByModel')} — ${m.name}`}
+                    title={t('modelSwitch.thinkingByModel')}
+                    className="w-[86px] shrink-0 bg-hacker-bg border border-hacker-border text-hacker-text-bright text-[10px] px-1 py-0.5 rounded focus:border-hacker-accent outline-none"
+                  >
+                    <option value="">{t('modelSwitch.thinkingDefault')}</option>
+                    {levels.map(level => (
+                      <option key={level} value={level}>{t(`routingModal.thinkingLevels.${level}`)}</option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="px-3 py-1.5 text-[11px] text-hacker-text-dim italic">
+            No models configured
+          </div>
+        )}
+
+        {/* Bouton de configuration du routage */}
+        <button
+          onClick={() => { setShowRoutingConfig(true); setMenuOpen(false); }}
+          className="w-full text-left px-3 py-1.5 text-xs text-hacker-text-dim border-t border-hacker-border/30 hover:bg-hacker-accent/5 flex items-center gap-1.5"
+        >
+          <HolafIcon name="gear" size={10} />
+          ⚙ {t('modelSwitch.routingConfig')}
+        </button>
+      </div>,
+      document.body
+    )}
 
       {showRoutingConfig && (
         <RoutingConfigModal
@@ -395,16 +531,24 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
               throw new Error(data.error || `HTTP ${res.status}`);
             }
             await loadLibrary();
+            await loadModeState();
             onModelApplied?.();
           }}
           models={library?.models || []}
           providers={providers}
           config={(pm as any)?.harness?.routing || null}
           projectId={activeProjectId || null}
+          // État EFFECTIF affiché par l'interrupteur de la barre du haut : la
+          // modale le montre en lecture seule (elle ne peut plus le contredire).
+          routingActive={routingOn}
+          // Nom RÉEL du modèle par défaut (repli des catégories vides) —
+          // `code.modelId`, à défaut le défaut de la bibliothèque.
+          defaultModelId={defaultModel?.id ?? null}
           onApplied={async () => {
             // Les routages des AUTRES projets ont changé sur disque : on relit
             // la bibliothèque pour que l'écran reflète l'état réel.
             await loadLibrary();
+            await loadModeState();
             onModelApplied?.();
           }}
         />
@@ -444,10 +588,10 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
               </button>
               <button
                 onClick={async () => {
-                  const { mode, modelId } = compactConfirm;
+                  const { modelId } = compactConfirm;
                   setCompactConfirm(null);
-                  await doSwitchModel(mode, modelId, true);
-                  setOpenMode(null);
+                  await doSwitchModel(modelId, true);
+                  setMenuOpen(false);
                 }}
                 className="btn-hacker danger text-xs"
               >

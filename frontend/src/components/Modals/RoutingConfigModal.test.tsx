@@ -390,18 +390,48 @@ describe("RoutingConfigModal — entrée « appliquer à d'autres projets »", (
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// F07 — RÈGLE PROJET (« tout réglage atteignable depuis l'interface ») :
-// `routing.enabled` était initialisé (`config?.enabled ?? true`) et renvoyé au
-// serveur, mais AUCUN contrôle ne permettait de le changer.
+// F07 (révisé) — UN SEUL contrôle pour « routage activé ».
+// L'interrupteur `enabled` de cette modale a été RETIRÉ : il faisait doublon avec
+// l'interrupteur ROUTING de la barre du haut et pouvait le contredire (« actif »
+// en haut alors que la config était coupée ici). Il ne reste qu'une indication en
+// LECTURE SEULE ; le champ `routing.enabled` reste dans les données (le moteur le
+// lit) mais n'est plus modifiable depuis la modale.
 // ─────────────────────────────────────────────────────────────────────────────
-describe("RoutingConfigModal — interrupteur « Routage activé » (F07)", () => {
-  it("expose un interrupteur dont l'état par défaut reflète la config", () => {
+describe("RoutingConfigModal — « routage activé » en LECTURE SEULE (plus d'interrupteur)", () => {
+  it("n'expose AUCUN interrupteur pour `enabled`", () => {
     renderModal([makeModel()], null);
-    const sw = screen.getByRole("switch", { name: "Routing enabled" });
-    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Routing enabled" })).toBeNull();
   });
 
-  it("un clic sur l'interrupteur DÉSACTIVE le routage et l'enregistrement envoie enabled:false", async () => {
+  it("affiche une indication de lecture seule qui renvoie à la barre du haut", () => {
+    renderModal([makeModel()], null);
+    const badge = screen.getByTestId("routing-enabled-readonly");
+    // `config` null → `enabled` par défaut = true → ACTIVÉ.
+    expect(badge.textContent).toBe("ON");
+    expect(screen.getByText("Routing set from the top bar")).toBeTruthy();
+    expect(screen.getByText(/the ROUTING switch in the top bar/i)).toBeTruthy();
+  });
+
+  it("suit l'ÉTAT EFFECTIF fourni par la barre du haut (routingActive=false)", () => {
+    render(
+      <I18nProvider>
+        <RoutingConfigModal
+          onClose={vi.fn()}
+          onSave={vi.fn(async () => {})}
+          models={[makeModel()]}
+          providers={[]}
+          config={null}
+          routingActive={false}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("routing-enabled-readonly").textContent).toBe("OFF");
+    // L'explication dit aussi que rien n'est routé tant que l'interrupteur est éteint.
+    expect(screen.getByText(/Routing only applies in harness mode/i)).toBeTruthy();
+  });
+
+  it("l'enregistrement CONSERVE `enabled` tel quel (aucune contradiction possible)", async () => {
     const onSave = vi.fn(async () => {});
     render(
       <I18nProvider>
@@ -410,18 +440,80 @@ describe("RoutingConfigModal — interrupteur « Routage activé » (F07)", () =
           onSave={onSave}
           models={[makeModel()]}
           providers={[]}
-          config={null}
+          config={{
+            enabled: true,
+            trivial: { modelId: null },
+            standard: { modelId: null },
+            complex: { modelId: null },
+            review: { modelId: null },
+            reviewRiskThreshold: 0.5,
+            confidenceThreshold: 0.5,
+          } as RoutingConfig}
+          // La barre du haut dit « off » : la modale ne doit PAS réarmer le routage.
+          routingActive={false}
         />
       </I18nProvider>,
     );
 
-    const sw = screen.getByRole("switch", { name: "Routing enabled" });
-    fireEvent.click(sw);
-    expect(sw.getAttribute("aria-checked")).toBe("false");
-
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
-    await screen.findByRole("switch", { name: "Routing enabled" });
+    await screen.findByTestId("routing-enabled-readonly");
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect((onSave.mock.calls[0] as any)[0].enabled).toBe(false);
+    // La valeur enregistrée est celle de la CONFIG (true) : la modale ne touche
+    // pas au réglage, elle ne fait que l'afficher.
+    expect((onSave.mock.calls[0] as any)[0].enabled).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Repli EXPLICITE d'une catégorie laissée sur « Vide » : le MODÈLE PAR DÉFAUT
+// du projet (`projectModes[<id>].code.modelId`) est affiché avec son NOM RÉEL,
+// et l'absence de modèle par défaut est dite explicitement.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("RoutingConfigModal — « Vide → modèle par défaut » (nom réel)", () => {
+  const CATEGORIES = ["trivial", "standard", "complex", "review"] as const;
+
+  function renderWithDefault(defaultModelId: string | null, config: RoutingConfig | null = null) {
+    return render(
+      <I18nProvider>
+        <RoutingConfigModal
+          onClose={vi.fn()}
+          onSave={vi.fn(async () => {})}
+          models={[makeModel(), makeModel({ id: "m2", name: "Qwen4 Balanced" })]}
+          providers={[]}
+          config={config}
+          defaultModelId={defaultModelId}
+        />
+      </I18nProvider>,
+    );
+  }
+
+  it("chaque catégorie affiche le nom RÉEL du modèle par défaut (pas un libellé générique)", () => {
+    renderWithDefault("m2");
+    for (const cat of CATEGORIES) {
+      const line = screen.getByTestId(`category-default-${cat}`);
+      expect(line.textContent).toContain("Empty → default model: Qwen4 Balanced");
+    }
+  });
+
+  it("catégorie VIDE → le repli est marqué comme APPLIQUÉ (surligné)", () => {
+    renderWithDefault("m2");
+    const line = screen.getByTestId("category-default-standard");
+    expect(line.textContent).toContain("(applied)");
+    expect(line.className).toContain("text-hacker-accent");
+  });
+
+  it("catégorie AVEC modèle → le repli est rappelé mais pas marqué appliqué", () => {
+    renderWithDefault("m2", { trivial: { modelId: "m2" } } as unknown as RoutingConfig);
+    const line = screen.getByTestId("category-default-trivial");
+    expect(line.textContent).toContain("Empty → default model: Qwen4 Balanced");
+    expect(line.textContent).not.toContain("(applied)");
+    expect(line.className).toContain("text-hacker-text-dim/80");
+  });
+
+  it("AUCUN modèle par défaut → la catégorie vide est signalée comme inutilisable", () => {
+    renderWithDefault(null);
+    const line = screen.getByTestId("category-default-complex");
+    expect(line.textContent).toContain("No default model defined — this category cannot work");
+    expect(line.className).toContain("text-hacker-error");
   });
 });

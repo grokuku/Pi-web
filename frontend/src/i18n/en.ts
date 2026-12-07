@@ -442,15 +442,26 @@ export const en = {
   },
   // ── Routing configuration (RoutingConfigModal) ──
   routingModal: {
-    // Master switch: routing can be turned OFF from the UI.
-    enabledLabel: "Routing enabled",
-    enabledHint:
-      "When off, messages use the mode model with no classification or triage. The settings below are kept.",
-    enabledOn: "ON",
-    enabledOff: "OFF",
+    // The "routing enabled" setting has NO control here anymore: it is written
+    // by the ROUTING switch in the top bar (single source of truth). Two
+    // controls for one state could contradict each other, so this indication is
+    // READ ONLY.
+    enabledReadOnlyTitle: "Routing set from the top bar",
+    enabledReadOnlyOn: "ON",
+    enabledReadOnlyOff: "OFF",
+    enabledReadOnlyHint:
+      "Only one control for this state: the ROUTING switch in the top bar. It cannot be changed here — two controls could contradict each other and the switch must always describe what really routes.",
+    enabledReadOnlyEffectiveOff:
+      "Routing only applies in harness mode: while the switch is off nothing is routed (the settings below are kept).",
     thinkingLabel: "Thinking level",
     thinkingDefaultOption: "— Default (mode thinking) —",
     summaryModelDefault: "default model",
+    // Explicit fallback of a category without a model: the project default
+    // model (`projectModes[<id>].code.modelId`, the selector one), named.
+    emptyCategoryFallback: (model: string) => `Empty → default model: ${model}`,
+    emptyCategoryFallbackActive: (model: string) => `Empty → default model: ${model} (applied)`,
+    emptyCategoryNoDefault:
+      "No default model defined — this category cannot work",
     summaryWithThinking: (model: string, thinking: string) => `${model} · ${thinking} thinking`,
     summaryDefaultThinking: (model: string) => `${model} · mode thinking`,
     saved: "Routing saved",
@@ -649,6 +660,22 @@ export const en = {
     disable: (mode: string) => `Disable ${mode}`,
     thinkingByModel: "Default thinking level for this model",
     thinkingDefault: "— Default —",
+    // Single header control: ROUTING switch + model selector.
+    routingOn: "ROUTING · active",
+    routingOff: "ROUTING",
+    routingEnable: "Enable routing — the 4 categories decide the model",
+    routingDisable: "Disable routing — the model selector decides",
+    routingSwitchAria: "Routing",
+    // GLOBAL kill switch off on the server: the switch is then disabled (the
+    // user cannot do anything about it, they must be told).
+    routingBlockedGlobal:
+      "Routing disabled globally by the server configuration (ROUTING_ENABLED=false) — the switch has no effect, nothing is routed.",
+    routingToggleError: "Could not toggle routing — the switch shows the real state",
+    routingBlockedShort: "disabled by the server",
+    routingConfig: "Configure routing",
+    selectorLockedByRouting:
+      "Routing decides the model — disable ROUTING to pick one manually",
+    selectorHint: "Default model: it decides (code mode) and is the fallback of an empty routing category",
   },
 
   // ── Model Library ──

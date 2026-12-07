@@ -1079,7 +1079,10 @@ function App() {
 
         <div className="flex-1" />
 
-        {/* Mode chips — Modèle par défaut / ROUTING */}
+        {/* UN SEUL contrôle de modèle : interrupteur ROUTING + sélecteur
+            (fusion des deux anciens chips « Modèle par défaut » / « ROUTING »).
+            OFF → mode code, le sélecteur décide ; ON → mode harness, le routage
+            décide seul et le sélecteur est grisé mais visible. */}
         <div className="hidden md:block min-w-0">
           <ModelQuickSwitch
             activeMode={activeMode}

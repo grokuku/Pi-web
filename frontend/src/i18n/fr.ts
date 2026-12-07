@@ -442,15 +442,26 @@ export const fr = {
   },
   // ── Configuration du routage (RoutingConfigModal) ──
   routingModal: {
-    // Interrupteur général : le routage peut être COUPÉ depuis l'interface.
-    enabledLabel: "Routage activé",
-    enabledHint:
-      "Coupé, les messages passent par le modèle du mode, sans classification ni triage. Les réglages ci-dessous sont conservés.",
-    enabledOn: "ACTIF",
-    enabledOff: "INACTIF",
+    // Le réglage « routage activé » n'a plus AUCUN contrôle ici : il est écrit
+    // par l'interrupteur ROUTING de la barre du haut (une seule source de
+    // vérité). Deux contrôles pour un même état pouvaient se contredire ;
+    // cette indication est donc en LECTURE SEULE.
+    enabledReadOnlyTitle: "Routage réglé depuis la barre du haut",
+    enabledReadOnlyOn: "ACTIVÉ",
+    enabledReadOnlyOff: "DÉSACTIVÉ",
+    enabledReadOnlyHint:
+      "Un seul contrôle pour cet état : l'interrupteur ROUTING de la barre du haut. Il n'est pas modifiable ici — deux contrôles pourraient se contredire et l'interrupteur doit toujours décrire ce qui route réellement.",
+    enabledReadOnlyEffectiveOff:
+      "Le routage ne s'applique qu'en mode harness : tant que l'interrupteur est éteint, rien n'est routé (les réglages ci-dessous sont conservés).",
     thinkingLabel: "Niveau de réflexion",
     thinkingDefaultOption: "— Défaut (réflexion du mode) —",
     summaryModelDefault: "modèle par défaut",
+    // Repli EXPLICITE d'une catégorie sans modèle : le modèle par défaut du
+    // projet (`projectModes[<id>].code.modelId`, celui du sélecteur), nommé.
+    emptyCategoryFallback: (model: string) => `Vide → modèle par défaut : ${model}`,
+    emptyCategoryFallbackActive: (model: string) => `Vide → modèle par défaut : ${model} (appliqué)`,
+    emptyCategoryNoDefault:
+      "Aucun modèle par défaut défini — cette catégorie ne peut pas fonctionner",
     summaryWithThinking: (model: string, thinking: string) => `${model} · réflexion ${thinking}`,
     summaryDefaultThinking: (model: string) => `${model} · réflexion du mode`,
     saved: "Routage enregistré",
@@ -650,6 +661,26 @@ export const fr = {
     disable: (mode: string) => `Désactiver ${mode}`,
     thinkingByModel: "Niveau de réflexion par défaut pour ce modèle",
     thinkingDefault: "— Défaut —",
+    // ── Contrôle unique de la barre du haut : interrupteur ROUTING + sélecteur ──
+    // Libellé : « ROUTING » nomme le contrôle, « · actif » n'apparaît qu'allumé.
+    routingOn: "ROUTING · actif",
+    routingOff: "ROUTING",
+    routingEnable: "Activer le routage — les 4 catégories décident du modèle",
+    routingDisable: "Désactiver le routage — le sélecteur de modèle décide",
+    routingSwitchAria: "Routage",
+    // Kill switch GLOBAL coupé côté serveur : l'interrupteur est alors désactivé
+    // (l'utilisateur ne peut rien y faire, il doit le savoir).
+    routingBlockedGlobal:
+      "Routage désactivé globalement par la configuration du serveur (ROUTING_ENABLED=false) — l'interrupteur est sans effet, rien n'est routé.",
+    routingToggleError: "Bascule du routage impossible — l'interrupteur affiche l'état réel",
+    // Marqueur VISIBLE (pas seulement une info-bulle) quand le serveur a coupé
+    // le routage : l'interrupteur est désactivé et l'utilisateur doit le voir.
+    routingBlockedShort: "désactivé par le serveur",
+    routingConfig: "Configurer le routage",
+    // Sélecteur GRISÉ quand le routage décide (visible, non cliquable).
+    selectorLockedByRouting:
+      "Le routage décide du modèle — désactivez ROUTING pour choisir manuellement",
+    selectorHint: "Modèle par défaut : c'est lui qui décide (mode code) et le repli d'une catégorie de routage vide",
   },
 
   // ── Model Library ──

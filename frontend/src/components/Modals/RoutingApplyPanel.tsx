@@ -18,6 +18,13 @@
  *  4. CONFIRMATION obligatoire (case à cocher) avant le bouton d'écriture ;
  *  5. message honnête après coup (« N projets mis à jour ») + rafraîchissement.
  *
+ * ⚠️ `routing.enabled` fait partie de la config copiée (le champ est conservé
+ * côté backend, `applyRoutingToLibrary`). Un projet cible peut donc voir son
+ * routage ARMÉ sans que son interrupteur ROUTING ait été pressé — mais l'état
+ * affiché n'est jamais faux : l'interrupteur relit l'état effectif du backend
+ * (`routingState`), il n'affichera « actif » que si le routage agit vraiment.
+ * Le contrôle, lui, reste unique : cette copie ne fait que déplacer une config.
+ *
  * Aucun accès LLM, aucun réseau hors la route dédiée
  * POST /api/model-library/routing/apply.
  */

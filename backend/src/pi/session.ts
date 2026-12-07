@@ -18,7 +18,7 @@ import {
 import type { AgentMode, RegisteredModel } from "./model-library.js";
 import type { Route, SignalsInput, ThinkingLevel } from "./routing-types.js";
 import { classifierTypeOf, confidenceThresholdFor, DEFAULT_SYSTEM_ONE_CONFIDENCE_THRESHOLD } from "./routing-types.js";
-import { describeClassifierRejection, extractSignals, isRoutingActive, isRoutingEnabled, llmClassifier, pickRoutedModel, pickRoutedThinkingLevel, resolveRoute, systemOneClassifier } from "./routing.js";
+import { describeClassifierRejection, extractSignals, isRoutingActive, isRoutingEnabled, llmClassifier, pickRoutedModel, pickRoutedThinkingLevel, pickRoutingDefaultModel, resolveRoute, systemOneClassifier } from "./routing.js";
 import { resolveThinkingLevel } from "./thinking.js";
 import { getProviderDisplayName, ollamaCompatOptions, reasoningLevelMapForModel } from "./providers.js";
 import { recordUsage } from "../routes/usage.js";
@@ -1246,13 +1246,31 @@ async function applyMessageRouting(
       reason: route.reason,
     });
 
-    // Config incomplète (aucun modèle pour la catégorie effective) → fail-safe.
-    if (!model) {
-      logger.warn("routing", "aucun modèle configuré pour la catégorie — repli sur le modèle du mode", {
-        projectId,
-        category: route.category,
-      });
-      return false;
+    // Config incomplète (aucun modèle pour la catégorie effective) → repli
+    // EXPLICITE sur le MODÈLE PAR DÉFAUT du projet (`projectModes[id].code.modelId`,
+    // à défaut le défaut de la bibliothèque) : c'est le modèle que le sélecteur
+    // de la barre du haut désigne. Le routage reste ACTIF (`return true`) : la
+    // catégorie s'applique, seul le modèle est celui par défaut. Avant, on
+    // renvoyait `false` → la session gardait le modèle du mode `harness`
+    // (orchestrateur), donc un modèle que l'utilisateur n'avait pas choisi.
+    let routedModel: RegisteredModel | null = model;
+    let usedDefaultFallback = false;
+    if (!routedModel) {
+      routedModel = pickRoutingDefaultModel(library, projectId);
+      usedDefaultFallback = routedModel !== null;
+      logger.warn(
+        "routing",
+        routedModel
+          ? "aucun modèle configuré pour la catégorie — repli sur le modèle par défaut du projet"
+          : "aucun modèle configuré pour la catégorie ni modèle par défaut — repli sur le modèle du mode",
+        {
+          projectId,
+          category: route.category,
+          fallbackModelId: routedModel?.id ?? null,
+        },
+      );
+      // Aucun modèle par défaut non plus : fail-safe historique (modèle du mode).
+      if (!routedModel) return false;
     }
 
     // Évite un setModel (et un refresh du registre) inutile à chaque message
@@ -1262,7 +1280,7 @@ async function applyMessageRouting(
     // catégories, seul le thinking varie) — d'où l'application explicite du
     // thinking ci-dessous, à CHAQUE envoi routé.
     const current = (state.session as any)?.model;
-    if (current && current.provider === model.providerId && current.id === model.modelId) {
+    if (current && current.provider === routedModel.providerId && current.id === routedModel.modelId) {
       state.lastRoute = route;
       if (routedThinking && (state.session as any)?.thinkingLevel !== routedThinking) {
         await setThinkingLevel(routedThinking, projectId);
@@ -1272,11 +1290,18 @@ async function applyMessageRouting(
 
     state.lastRoute = route;
     await applyModelAndThinking(
-      model,
+      routedModel,
       projectId,
       DEFAULT_THINKING[state.activeMode || "code"] || "medium",
       routedThinking,
     );
+    if (usedDefaultFallback) {
+      logger.info("routing", "modèle par défaut du projet appliqué (catégorie sans modèle)", {
+        projectId,
+        category: route.category,
+        modelId: routedModel.id,
+      });
+    }
     return true;
   } catch (e: any) {
     // Toute erreur (registre indisponible, config corrompue, …) → repli silencieux.

@@ -665,6 +665,31 @@ export interface ProjectModeConfig {
   harness: ModeConfig & { enabled: boolean; config: HarnessConfig; routing?: RoutingConfig };
 }
 
+/**
+ * État EFFECTIF du routage d'un projet — les TROIS conditions que le moteur
+ * applique réellement (`isRoutingActive` + garde de mode `harness`) :
+ *   - `configEnabled` : `harness.routing.enabled` du projet ;
+ *   - `globalEnabled` : kill switch serveur `ROUTING_ENABLED` ;
+ *   - mode effectif `harness`.
+ * `active` est la conjonction des trois, calculée par le backend
+ * (`GET /api/model-library/projects/:id/mode` → `routingState`) : l'interface
+ * ne la recalcule pas, elle l'affiche.
+ */
+export interface RoutingState {
+  configEnabled: boolean;
+  globalEnabled: boolean;
+  activeMode: AgentMode;
+  active: boolean;
+  /** Routage coupé par la configuration du SERVEUR (l'utilisateur n'y peut rien). */
+  blockedByServerConfig: boolean;
+}
+
+/** Réponse de `GET /api/model-library/projects/:id/mode`. */
+export interface ProjectModeState extends ProjectModeConfig {
+  activeMode?: AgentMode;
+  routingState?: RoutingState;
+}
+
 export interface ModelLibrary {
   models: RegisteredModel[];
   defaultModelId: string | null;

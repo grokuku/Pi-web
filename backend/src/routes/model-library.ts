@@ -14,6 +14,7 @@ import {
   setProjectRoutingConfig,
   applyRoutingToLibrary,
   getProjectModeConfig,
+  getProjectRoutingConfig,
   getModel,
   getDefaultModel,
   getModeModel,
@@ -25,6 +26,7 @@ import {
 } from "../pi/model-library.js";
 import { loadProviders, inferVision, inferContextWindow } from "../pi/providers.js";
 import { planRoutingCopy } from "../pi/routing-copy.js";
+import { isRoutingEnabled } from "../pi/routing.js";
 import { getAllProjects } from "../projects/manager.js";
 import { setModel, setThinkingLevel, reloadModelRegistry, getModelRegistry, getActiveMode, reapplyAllSessions, getSession, compactSession, applyModeToSession } from "../pi/session.js";
 
@@ -284,12 +286,40 @@ router.delete("/librarian-model", async (_req: Request, res: Response) => {
 
 // ── GET/PUT project mode config ───────────────────────
 
+// ── GET état EFFECTIF du routage d'un projet ──
+//
+// Cette route existante est la SEULE réponse qui dit si le routage agit
+// RÉELLEMENT pour ce projet : c'est exactement la condition que consomme le
+// moteur (`isRoutingActive` + garde de mode dans `sendPrompt`). Les trois
+// conditions sont volontairement renvoyées séparément — l'interface doit
+// pouvoir expliquer POURQUOI le routage est inactif, pas seulement le constater :
+//   1. `configEnabled`   : `harness.routing.enabled` du projet (écrit par
+//                          l'interrupteur ROUTING de la barre du haut) ;
+//   2. `globalEnabled`   : kill switch serveur `ROUTING_ENABLED` ;
+//   3. `activeMode`      : le mode doit être `harness` (le routage n'est
+//                          appliqué qu'en mode harness).
+// `active` est la conjonction des trois — calculée ICI, jamais recalculée
+// ailleurs, pour qu'il n'existe qu'une seule vérité.
 router.get("/projects/:projectId/mode", (req: Request, res: Response) => {
   try {
     const library = loadModelLibrary();
     const config = getProjectModeConfig(library, req.params.projectId);
     const activeMode = getActiveMode(req.params.projectId);
-    res.json({ ...config, activeMode });
+    const configEnabled = !!getProjectRoutingConfig(library, req.params.projectId).enabled;
+    const globalEnabled = isRoutingEnabled();
+    res.json({
+      ...config,
+      activeMode,
+      routingState: {
+        configEnabled,
+        globalEnabled,
+        activeMode,
+        active: globalEnabled && configEnabled && activeMode === "harness",
+        // Seul cas où l'utilisateur ne peut RIEN faire depuis l'interface :
+        // le serveur a coupé le routage pour tout le monde.
+        blockedByServerConfig: !globalEnabled,
+      },
+    });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

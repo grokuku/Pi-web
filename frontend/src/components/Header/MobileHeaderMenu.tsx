@@ -38,6 +38,12 @@ export function MobileHeaderMenu({ panels, onTogglePanel, activeMode, onModeSwit
   const [showRoutingConfig, setShowRoutingConfig] = useState(false);
   const [library, setLibrary] = useState<ModelLibrary | null>(null);
   const [providers, setProviders] = useState<ProviderConfig[]>([]);
+  /**
+   * État EFFECTIF du routage pour la modale (même source que la barre du haut :
+   * `GET /api/model-library/projects/:id/mode` → `routingState.active`). La
+   * modale ne fait que l'afficher en lecture seule ; `null` = pas encore connue.
+   */
+  const [routingActive, setRoutingActive] = useState<boolean | null>(null);
   const ref = useRef<HTMLDivElement>(null);       // wrapper bouton (pour clic extérieur)
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -77,6 +83,22 @@ export function MobileHeaderMenu({ panels, onTogglePanel, activeMode, onModeSwit
       setProviders(Array.isArray(data) ? data : []);
     } catch (e) { console.error("[MobileHeaderMenu] Failed to load providers:", e); }
   }, []);
+
+  // On pré-charge la bibliothèque/providers dès l'ouverture pour que le
+  // RoutingConfigModal s'affiche avec les données à jour, ET l'état effectif du
+  // routage (sinon la modale n'afficherait que le réglage, pas l'état réel).
+  useEffect(() => {
+    if (!showRoutingConfig || !activeProjectId) { setRoutingActive(null); return; }
+    let cancelled = false;
+    fetch(`/api/model-library/projects/${activeProjectId}/mode`)
+      .then(r => r.json())
+      .then(data => {
+        if (cancelled) return;
+        setRoutingActive(typeof data?.routingState?.active === "boolean" ? data.routingState.active : null);
+      })
+      .catch(() => { if (!cancelled) setRoutingActive(null); });
+    return () => { cancelled = true; };
+  }, [showRoutingConfig, activeProjectId]);
 
   // On pré-charge la bibliothèque/providers dès l'ouverture pour que le
   // RoutingConfigModal s'affiche avec les données à jour.
@@ -248,6 +270,12 @@ export function MobileHeaderMenu({ panels, onTogglePanel, activeMode, onModeSwit
           providers={providers}
           config={(pm as any)?.harness?.routing || null}
           projectId={activeProjectId || null}
+          // État EFFECTIF du routage : la modale le montre en lecture seule.
+          routingActive={routingActive}
+          // Nom RÉEL du modèle par défaut (repli des catégories vides) :
+          // `code.modelId`, à défaut le défaut de la bibliothèque — même
+          // résolution que le sélecteur de la barre du haut.
+          defaultModelId={defaultModelIdOf(library, pm)}
           onApplied={async () => {
             // Les routages des AUTRES projets ont changé sur disque : on relit
             // la bibliothèque pour que l'écran reflète l'état réel.
@@ -273,4 +301,24 @@ function defaultProjectMode(): ProjectModeConfig {
     harness: { modelId: null, enabled: false,
       config: { agents: [], synthesize: true } },
   };
+}
+
+/**
+ * Modèle par défaut RÉELLEMENT appliqué au projet — repli d'une catégorie de
+ * routage vide : `projectModes[<id>].code.modelId` s'il désigne un modèle connu
+ * de la bibliothèque, sinon le défaut de la bibliothèque. `null` = aucun modèle
+ * par défaut défini (cas signalé explicitement dans la modale de routage).
+ * Même résolution que le backend (`pickRoutingDefaultModel`).
+ */
+function defaultModelIdOf(
+  library: ModelLibrary | null,
+  pm: ProjectModeConfig,
+): string | null {
+  if (!library) return null;
+  const codeModelId = pm.code?.modelId;
+  if (codeModelId && library.models.some(m => m.id === codeModelId)) return codeModelId;
+  if (library.defaultModelId && library.models.some(m => m.id === library.defaultModelId)) {
+    return library.defaultModelId;
+  }
+  return library.models[0]?.id ?? null;
 }

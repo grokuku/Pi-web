@@ -39,6 +39,23 @@ interface Props {
   projectId?: string | null;
   /** Appelé après une application réussie (rafraîchissement de l'état à l'écran). */
   onApplied?: () => void | Promise<void>;
+  /**
+   * Modèle PAR DÉFAUT du projet (`projectModes[<id>].code.modelId`, à défaut le
+   * défaut de la bibliothèque) : c'est le repli EXPLICITE d'une catégorie
+   * laissée sur « Vide ». `null`/absent = aucun modèle par défaut défini.
+   */
+  defaultModelId?: string | null;
+  /**
+   * État EFFECTIF du routage (les 3 conditions : `routing.enabled`, kill switch
+   * serveur, mode `harness`), tel que calculé par le backend et affiché par
+   * l'interrupteur ROUTING de la barre du haut.
+   *
+   * La modale ne fait que le MONTRER : elle n'offre plus aucun contrôle sur
+   * `routing.enabled` (deux contrôles pour un même état pouvaient se
+   * contredire). `undefined`/`null` = état effectif inconnu de l'appelant → on
+   * n'affiche que la valeur du réglage `routing.enabled` de la config.
+   */
+  routingActive?: boolean | null;
 }
 
 // ── Métadonnées d'affichage des 4 catégories de routage ──
@@ -173,7 +190,7 @@ function normalizeThreshold(value: unknown, fallback: number): number {
   return value;
 }
 
-export function RoutingConfigModal({ onClose, onSave, models, providers, config, projectId, onApplied }: Props) {
+export function RoutingConfigModal({ onClose, onSave, models, providers, config, projectId, onApplied, defaultModelId, routingActive }: Props) {
   const { t } = useTranslation();
   // Conserve le thinkingLevel existant s'il est présent (rétro-compatibilité :
   // une config historique sans thinkingLevel reste valide = défaut du mode).
@@ -185,6 +202,10 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
     };
   };
   const [routing, setRouting] = useState<RoutingConfig>(() => ({
+    // `enabled` est CONSERVÉ tel quel et n'est plus modifiable ici : c'est
+    // l'interrupteur ROUTING de la barre du haut qui l'écrit (source de vérité
+    // unique). Le champ reste dans les données — il est lu par le moteur de
+    // routage (`isRoutingActive`).
     enabled: config?.enabled ?? true,
     trivial: initCategory("trivial"),
     standard: initCategory("standard"),
@@ -262,6 +283,37 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
     return t("routingModal.summaryWithThinking", modelLabel, t(`routingModal.thinkingLevels.${level}`));
   };
 
+  /**
+   * Nom RÉEL du modèle par défaut du projet (jamais un libellé générique) :
+   * repli explicite d'une catégorie laissée sur « Vide ». `null` = aucun modèle
+   * par défaut défini (la catégorie vide ne peut alors pas fonctionner).
+   */
+  const defaultModelName = (() => {
+    if (!defaultModelId) return null;
+    return models.find(m => m.id === defaultModelId)?.name || defaultModelId;
+  })();
+
+  /**
+   * Ligne affichée pour CHAQUE catégorie : « Vide → modèle par défaut : <nom> »
+   * (surlignée quand la catégorie est effectivement vide, c'est-à-dire quand le
+   * repli s'applique réellement).
+   */
+  const emptyFallbackLabel = (category: TaskCategory): string => {
+    if (!defaultModelName) return t("routingModal.emptyCategoryNoDefault");
+    return routing[category].modelId
+      ? t("routingModal.emptyCategoryFallback", defaultModelName)
+      : t("routingModal.emptyCategoryFallbackActive", defaultModelName);
+  };
+
+  /**
+   * État AFFICHÉ du routage : l'ÉTAT EFFECTIF quand l'appelant le fournit (la
+   * barre du haut le connaît : `routing.enabled` ET kill switch serveur ET mode
+   * `harness`), sinon la valeur du seul réglage `routing.enabled` — on ne peut
+   * pas affirmer mieux sans cette information.
+   */
+  const routingOnNow =
+    routingActive === undefined || routingActive === null ? !!routing.enabled : !!routingActive;
+
   const handleSave = async () => {
     setLoading(true);
     setError("");
@@ -297,45 +349,37 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
           mode.
         </p>
 
-        {/* Interrupteur GÉNÉRAL du routage. `routing.enabled` était renvoyé au
-            serveur sans AUCUN contrôle : impossible de couper proprement un
-            routage bancal depuis l'interface (règle projet : tout réglage
-            doit être atteignable dans l'UI). */}
+        {/* Réglage « routage activé » : LECTURE SEULE.
+            L'interrupteur qui le pilotait a été retiré : il faisait doublon avec
+            l'interrupteur ROUTING de la barre du haut et pouvait le contredire
+            (“actif” affiché en haut alors que rien ne routait). Un seul contrôle
+            désormais → l'état ne peut plus divergier. */}
         <div className="flex items-start gap-3 border border-hacker-border bg-hacker-surface/30 rounded p-3">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={routing.enabled}
-            aria-label={t("routingModal.enabledLabel")}
-            onClick={() => setRouting(prev => ({ ...prev, enabled: !prev.enabled }))}
-            className={`shrink-0 mt-0.5 w-9 h-5 rounded-full border transition-colors relative ${
-              routing.enabled
-                ? "bg-hacker-accent/20 border-hacker-accent"
-                : "bg-hacker-bg border-hacker-border"
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 w-3.5 h-3.5 rounded-full transition-all ${
-                routing.enabled
-                  ? "left-[calc(100%-1rem)] bg-hacker-accent"
-                  : "left-0.5 bg-hacker-text-dim"
-              }`}
-            />
-          </button>
+          <span className="shrink-0 mt-0.5 text-hacker-text-dim" aria-hidden="true">
+            <HolafIcon name="gear" size={12} />
+          </span>
           <div className="min-w-0">
             <div className="text-xs font-bold text-hacker-text-bright">
-              {t("routingModal.enabledLabel")}
+              {t("routingModal.enabledReadOnlyTitle")}
             </div>
             <p className="text-[10px] text-hacker-text-dim mt-0.5 leading-relaxed">
-              {t("routingModal.enabledHint")}
+              {t("routingModal.enabledReadOnlyHint")}
             </p>
+            {!routingOnNow && (
+              <p className="text-[10px] text-hacker-text-dim/80 mt-1 leading-relaxed">
+                {t("routingModal.enabledReadOnlyEffectiveOff")}
+              </p>
+            )}
           </div>
           <span
+            data-testid="routing-enabled-readonly"
             className={`ml-auto shrink-0 text-[10px] font-mono ${
-              routing.enabled ? "text-hacker-accent" : "text-hacker-text-dim"
+              routingOnNow ? "text-hacker-accent" : "text-hacker-text-dim"
             }`}
           >
-            {routing.enabled ? t("routingModal.enabledOn") : t("routingModal.enabledOff")}
+            {routingOnNow
+              ? t("routingModal.enabledReadOnlyOn")
+              : t("routingModal.enabledReadOnlyOff")}
           </span>
         </div>
 
@@ -378,6 +422,21 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
                 />
               </div>
               <p className="text-[10px] text-hacker-text-dim mt-1.5 leading-relaxed">{cat.hint}</p>
+              {/* Repli EXPLICITE d'une catégorie laissée sur « Vide » : le modèle
+                  par défaut du projet, NOMMÉ. Catégorie vide → surligné (le repli
+                  s'applique réellement) ; aucun modèle par défaut → avertissement. */}
+              <p
+                data-testid={`category-default-${cat.id}`}
+                className={`mt-1 text-[10px] font-mono leading-relaxed ${
+                  !defaultModelName
+                    ? "text-hacker-error"
+                    : routing[cat.id].modelId
+                    ? "text-hacker-text-dim/80"
+                    : "text-hacker-accent"
+                }`}
+              >
+                {emptyFallbackLabel(cat.id)}
+              </p>
             </div>
           ))}
         </div>

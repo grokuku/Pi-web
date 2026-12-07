@@ -627,8 +627,9 @@ export function effectiveCategoryForModel(route: Route, config: RoutingConfig): 
  *
  * Contrairement à `pickModel`, AUCUN repli sur le modèle par défaut de la
  * bibliothèque : retourne `null` quand la catégorie n'a pas de `modelId`
- * configuré/retrouvable. L'appelant (session.ts) retombe alors sur le modèle du
- * MODE (comportement actuel) — c'est le fail-safe exigé.
+ * configuré/retrouvable. L'appelant (session.ts) applique alors le repli
+ * EXPLICITE `pickRoutingDefaultModel` (modèle par défaut du projet) : le
+ * routage reste actif, seul le modèle est celui par défaut.
  *
  * Fonction pure (aucun I/O) → testable directement.
  */
@@ -644,6 +645,29 @@ export function pickRoutedModel(
     if (configured) return configured;
   }
   return null;
+}
+
+/**
+ * Modèle PAR DÉFAUT d'un projet — celui que le sélecteur de la barre du haut
+ * désigne (`projectModes[<id>].code.modelId`), à défaut le modèle par défaut de
+ * la bibliothèque.
+ *
+ * C'est le repli EXPLICITE d'une catégorie de routage SANS modèle : le routage
+ * reste actif (la catégorie s'applique), seul le modèle retenu est celui par
+ * défaut du projet — jamais un modèle choisi par hasard.
+ *
+ * Fonction pure (aucun I/O) → testable directement.
+ */
+export function pickRoutingDefaultModel(
+  library: ModelLibrary,
+  projectId: string,
+): RegisteredModel | null {
+  const codeModelId = library?.projectModes?.[projectId]?.code?.modelId;
+  if (codeModelId) {
+    const configured = getModel(library, codeModelId);
+    if (configured) return configured;
+  }
+  return getDefaultModel(library) ?? null;
 }
 
 /**
