@@ -2406,7 +2406,21 @@ const ChatInputArea = memo(function ChatInputArea({ onSend, onAbort, isStreaming
   }, [input, attachments, onSend]);
 
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => { if (e.key==="Enter" && !e.shiftKey) { e.preventDefault(); handleSendClick(); } }, [handleSendClick]);
+  // Comportement clavier (uniformisé avec Blobby et Yuki, règle portée par la
+  // brique holaf `HolafChatComposer.resolveSubmitKey`) :
+  //   Entrée            → envoyer
+  //   Maj+Entrée        → retour à la ligne (défaut du textarea, non intercepté)
+  //   Ctrl/Méta+Entrée  → envoyer (commodité)
+  //   composition IME   → JAMAIS d'envoi (la touche valide la composition ;
+  //                       certains moteurs rapportent keyCode 229 sans
+  //                       `isComposing`, d'où les deux gardes)
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key !== "Enter") return;
+    if (e.nativeEvent?.isComposing || (e.nativeEvent as any)?.keyCode === 229) return;
+    if (e.shiftKey) return;
+    e.preventDefault();
+    handleSendClick();
+  }, [handleSendClick]);
   const handleDrop = useCallback((e: React.DragEvent) => { e.preventDefault(); setIsDragOver(false); for (const f of Array.from(e.dataTransfer.files)) processFile(f); }, [processFile]);
   const handlePaste = useCallback((e: React.ClipboardEvent) => { for (const item of e.clipboardData.items) { if (item.type.startsWith("image/")) { const b = item.getAsFile(); if (b) processFile(b); } } }, [processFile]);
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => { if (e.target.files) for (const f of Array.from(e.target.files)) processFile(f); }, [processFile]);
