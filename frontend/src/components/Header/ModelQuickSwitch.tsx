@@ -179,15 +179,26 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
   /**
    * Interrupteur ROUTING = SEUL contrôle de l'état du routage.
    *
-   * Il écrit les DEUX réglages, par deux chemins EXISTANTS (aucune route neuve) :
-   *   1. `harness.routing.enabled` via `PUT /api/model-library/projects/:id/mode`
-   *      (la route que la modale « Configuration du routage » utilise déjà),
-   *      corps `{ mode: "harness", routing: { ...config, enabled } }` — ici
-   *      `mode: "harness"` n'est QUE le garde d'acceptation de `routing` par la
-   *      route : elle ne persiste pas le mode actif ;
+   * Il écrit les TROIS réglages, par deux chemins EXISTANTS (aucune route neuve) :
+   *   1. `harness.routing.enabled` ET le VERROU `harness.enabled` via
+   *      `PUT /api/model-library/projects/:id/mode` (la route que la modale
+   *      « Configuration du routage » utilise déjà), corps
+   *      `{ mode: "harness", enabled, routing: { ...config, enabled } }` — ici
+   *      `mode: "harness"` n'est QUE le garde d'acceptation de
+   *      `enabled`/`routing` par la route (400 sinon) : elle ne persiste pas le
+   *      mode actif ;
    *   2. le MODE effectif via le `mode_switch` WebSocket (`applyModeToSession` →
    *      `setProjectActiveMode`) : c'est lui qui fait ROUTER, le moteur
    *      n'appliquant le routage qu'en mode `harness`.
+   *
+   * POURQUOI `enabled` : `switchMode` (backend/src/pi/session.ts) refuse tout
+   * mode ≠ `code` dont `[mode].enabled` est faux (« Mode harness is not
+   * enabled »). Un projet NEUF naît avec `harness.enabled: false`
+   * (`createDefaultProjectMode`) : sans ce champ, l'interrupteur écrivait la
+   * config de routage puis voyait sa bascule de mode REFUSÉE. `enabled` ne
+   * conditionne que cette garde et un défaut rétro-compatible d'`activeMode` :
+   * l'écrire n'active aucune fonctionnalité (l'activation réelle est indexée sur
+   * le MODE).
    *
    * ORDRE (config AVANT mode, dans les deux sens) : en ON, le mode ne devient
    * `harness` qu'une fois la config armée → aucune fenêtre où le mode route
@@ -196,9 +207,13 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
    * mode harness, donc on ne peut pas non plus afficher « actif » entre-temps.
    *
    * ÉCHEC : si la lecture ou l'écriture de config échoue, le MODE n'est PAS
-   * basculé (aucun effet partiel) et l'état est relu du backend — l'interrupteur
-   * affiche l'état réel, pas l'intention. Si la bascule de mode n'aboutit pas,
-   * `routingState.active` reste faux (mode non-harness) : l'écran ne ment pas.
+   * basculé et l'état est relu du backend — l'interrupteur affiche l'état RÉEL,
+   * pas l'intention. Si c'est la bascule de mode qui n'aboutit pas alors que
+   * l'écriture de config a réussi (état « à moitié appliqué » : `enabled` et
+   * `routing.enabled` écrits, `activeMode` inchangé), `routingState.active` —
+   * conjonction calculée par le backend, dont `activeMode === "harness"` — reste
+   * faux : l'interrupteur ne s'allume pas. Sémantique inchangée : on ne
+   * « répare » pas l'état, on l'affiche.
    */
   const handleToggleRouting = async () => {
     if (!activeProjectId || switching) return;
@@ -215,6 +230,10 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: ROUTING_MODE,
+          // Verrou du mode : MÊME valeur que l'état visé, dans les deux sens.
+          // ON  → on l'ouvre AVANT de router (sinon `switchMode` refuse) ;
+          // OFF → on le referme en même temps qu'on coupe le routage.
+          enabled: nextOn,
           routing: { ...baseRouting, enabled: nextOn },
         }),
       });

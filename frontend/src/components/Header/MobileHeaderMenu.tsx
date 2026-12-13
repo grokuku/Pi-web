@@ -109,6 +109,14 @@ export function MobileHeaderMenu({ panels, onTogglePanel, activeMode, onModeSwit
     }
   }, [showRoutingConfig, loadLibrary, loadProviders]);
 
+  // Bibliothèque aussi nécessaire à l'OUVERTURE DU MENU : les chips de MODE
+  // lisent `projectModes[id][mode].enabled` pour décider du sens de la bascule.
+  // Sans ce chargement (`library` null ⇒ `defaultProjectMode()`), le chip
+  // calculait toujours « activer » et ne pouvait JAMAIS désactiver le mode.
+  useEffect(() => {
+    if (open) loadLibrary();
+  }, [open, loadLibrary]);
+
   const pm: ProjectModeConfig = activeProjectId
     ? (library?.projectModes?.[activeProjectId] || defaultProjectMode())
     : defaultProjectMode();

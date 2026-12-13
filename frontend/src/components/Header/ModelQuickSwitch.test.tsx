@@ -12,6 +12,10 @@
  *   - le clic sur l'interrupteur envoie `{ mode: "harness" }` (ON) ou
  *     `{ mode: "code" }` (OFF) à la route EXISTANTE
  *     `PUT /api/model-library/projects/:id/mode`, et bascule le mode ;
+ *   - le PUT porte AUSSI le VERROU `enabled` (= `harness.enabled`) avec la
+ *     valeur visée : sans lui, `switchMode` refuse la bascule sur un projet neuf
+ *     (« Mode harness is not enabled ») ; le stub émule cette garde ET celle de
+ *     la route (`enabled` accepté seulement avec `mode: "harness"`) ;
  *   - le groupe n'utilise ni `<div role="switch">` ni zone cliquable non
  *     bouton (le projet a déjà corrigé ce défaut).
  */
@@ -68,6 +72,12 @@ let server: { configEnabled: boolean; globalEnabled: boolean; activeMode: AgentM
 };
 /** Échec simulé de l'écriture `routing.enabled` (PUT mode). */
 let failModePut = false;
+/**
+ * `harness.enabled` côté « serveur » (le verrou du mode) : mis à jour par le
+ * champ `enabled` du PUT, comme le fait `setProjectModeEnabled`. Projet NEUF ⇒
+ * `false` (`createDefaultProjectMode`).
+ */
+let lockEnabled = false;
 
 let calls: FetchCall[] = [];
 
@@ -111,6 +121,14 @@ function stubFetch() {
       if (failModePut) {
         return { ok: false, status: 500, json: async () => ({ error: "boom" }) } as any;
       }
+      // Garde de la ROUTE (backend/src/routes/model-library.ts) : `enabled`,
+      // `config` et `routing` ne sont acceptés que si `mode === "harness"`.
+      if (body && body.mode !== "harness" &&
+          (body.enabled !== undefined || body.config !== undefined || body.routing !== undefined)) {
+        return { ok: false, status: 400, json: async () => ({ error: "mode requis pour enabled/config/routing" }) } as any;
+      }
+      // Persistance du verrou : c'est ce que la garde de `switchMode` relira.
+      if (body && typeof body.enabled === "boolean") lockEnabled = body.enabled;
       return ok(LIBRARY);
     }
     return ok(LIBRARY);
@@ -140,9 +158,27 @@ function modePuts(): any[] {
   return calls.filter(c => c.method === "PUT" && c.url.includes(`/projects/${PROJECT_ID}/mode`)).map(c => c.body);
 }
 
+/**
+ * Émule la garde RÉELLE de `switchMode` (backend/src/pi/session.ts) :
+ * `if (mode !== "code") { if (!pm[mode]?.enabled) throw new Error(...) }`.
+ * Le verrou est celui que le client vient d'écrire (`enabled` du PUT) — ce que
+ * le serveur persiste. Sans ce champ, il reste fermé et la bascule est REFUSÉE :
+ * c'est très exactement le bug « Mode harness is not enabled ».
+ */
+function guardedSwitch() {
+  const accepted: AgentMode[] = [];
+  const refused: string[] = [];
+  const onModeSwitch = (m: AgentMode) => {
+    if (m !== "code" && !lockEnabled) { refused.push(`Mode ${m} is not enabled`); return; }
+    accepted.push(m);
+  };
+  return { onModeSwitch, accepted, refused };
+}
+
 beforeEach(() => {
   localStorage.setItem("pi-web-language", "fr");
   failModePut = false;
+  lockEnabled = false; // projet NEUF : `harness.enabled: false`
   // ModalDialog / useMediaQuery → jsdom ne fournit pas matchMedia.
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false,
@@ -301,6 +337,8 @@ describe("interrupteur — il écrit les DEUX réglages (config AVANT mode)", ()
     // Écriture n°1 : la CONFIG de routage, activée (route de la modale de routage).
     expect(puts[0].mode).toBe("harness");
     expect(puts[0].routing.enabled).toBe(true);
+    // Verrou du mode ouvert dans le MÊME PUT : sans lui, `switchMode` refuse.
+    expect(puts[0].enabled).toBe(true);
     // La config COMPLÈTE est renvoyée (la route remplace le bloc entier) :
     // aucun réglage de catégorie n'est effacé au passage.
     expect(puts[0].routing.trivial).toEqual({ modelId: null });
@@ -323,6 +361,7 @@ describe("interrupteur — il écrit les DEUX réglages (config AVANT mode)", ()
     expect(puts).toHaveLength(1);
     expect(puts[0].mode).toBe("harness"); // garde d'acceptation de `routing` par la route
     expect(puts[0].routing.enabled).toBe(false);
+    expect(puts[0].enabled).toBe(false); // verrou refermé dans le même PUT
   });
 
   it("l'ordre est config D'ABORD, mode ENSUITE (aucune fenêtre incohérente)", async () => {
@@ -393,6 +432,84 @@ describe("interrupteur — il écrit les DEUX réglages (config AVANT mode)", ()
     fireEvent.click(sw);
     await waitFor(() => expect(modePuts().length).toBe(1));
     expect(modePuts()[0]).not.toHaveProperty("modelId");
+  });
+});
+
+describe("verrou du mode (`harness.enabled`) — « Mode harness is not enabled »", () => {
+  it("projet NEUF (`harness.enabled=false`) : le PUT porte `enabled:true`, sinon la bascule est refusée", async () => {
+    const g = guardedSwitch();
+    renderControl({ activeMode: "code", onModeSwitch: g.onModeSwitch });
+    const sw = screen.getByTestId("routing-switch");
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
+    // État de départ = projet neuf : le backend annonce `harness.enabled: false`.
+    expect(lockEnabled).toBe(false);
+
+    fireEvent.click(sw);
+
+    await waitFor(() => expect(modePuts()).toHaveLength(1));
+    // LE correctif : le verrou est ouvert par le MÊME PUT que la config.
+    expect(modePuts()[0]).toHaveProperty("enabled");
+    expect(modePuts()[0].enabled).toBe(true);
+    // …donc la garde de `switchMode` laisse passer, sans aucun refus.
+    await waitFor(() => expect(g.accepted).toEqual(["harness"]));
+    expect(g.refused).toEqual([]);
+  });
+
+  it("ON ⇒ `enabled=true` + `routing.enabled=true` + mode `harness`, config AVANT mode", async () => {
+    // Nombre de PUT déjà envoyés au moment où le mode bascule : 1 ⇒ la config
+    // (donc le verrou) est ARMÉE avant que le mode ne devienne harness.
+    const putsAtSwitch: number[] = [];
+    const g = guardedSwitch();
+    renderControl({
+      activeMode: "code",
+      onModeSwitch: (m) => { putsAtSwitch.push(modePuts().length); g.onModeSwitch(m); },
+    });
+    const sw = screen.getByTestId("routing-switch");
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.click(sw);
+
+    await waitFor(() => expect(g.accepted).toEqual(["harness"]));
+    const puts = modePuts();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toMatchObject({ mode: "harness", enabled: true });
+    expect(puts[0].routing.enabled).toBe(true);
+    expect(putsAtSwitch).toEqual([1]);
+  });
+
+  it("OFF ⇒ `enabled=false` + `routing.enabled=false` + bascule `code`, et `mode:'harness'` reste présent", async () => {
+    lockEnabled = true; // projet déjà en harness ⇒ le verrou était ouvert
+    const onModeSwitch = vi.fn();
+    renderControl({ activeMode: "harness", onModeSwitch });
+    const sw = screen.getByTestId("routing-switch");
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
+
+    fireEvent.click(sw);
+
+    await waitFor(() => expect(onModeSwitch).toHaveBeenCalledWith("code"));
+    const puts = modePuts();
+    expect(puts).toHaveLength(1);
+    // `mode:"harness"` est le garde d'acceptation de la route DANS LES DEUX
+    // SENS : avec `mode:"code"` le stub renvoie 400 et rien ne bascule.
+    expect(puts[0]).toMatchObject({ mode: "harness", enabled: false });
+    expect(puts[0].routing.enabled).toBe(false);
+    expect(lockEnabled).toBe(false);
+  });
+
+  it("état à moitié appliqué (bascule de mode sans effet) : l'interrupteur relit l'état réel et n'affiche pas « actif »", async () => {
+    const onModeSwitch = vi.fn(); // le mode NE change PAS côté serveur
+    renderControl({ activeMode: "code", onModeSwitch });
+    const sw = screen.getByTestId("routing-switch");
+    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
+
+    fireEvent.click(sw);
+
+    await waitFor(() => expect(onModeSwitch).toHaveBeenCalledWith("harness"));
+    // `enabled`/`routing.enabled` sont écrits mais `activeMode` reste `code` :
+    // `routingState.active` (calculé par le backend) est faux ⇒ pas « actif ».
+    expect(lockEnabled).toBe(true);
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(sw.textContent).not.toContain("ROUTING · actif");
   });
 });
 
