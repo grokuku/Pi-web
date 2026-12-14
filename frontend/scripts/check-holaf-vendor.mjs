@@ -16,8 +16,22 @@
  *   4. chaque brique pinnée possède ses déclarations .d.ts à côté du .js
  *      (convention Pi-Web : les briques sont bundlées par Vite, pas servies en
  *      statique) ;
- *   5. la brique `charts` s'importe réellement en ESM et expose l'API attendue
+ *   5. ces déclarations sont celles qu'un humain a VALIDÉES : holaf-types.json
+ *      porte, par brique, l'empreinte du .d.ts et la version de brique dont il
+ *      reflète les types. Un .d.ts absent, édité sans réenregistrer son
+ *      empreinte, ou resté à une version antérieure à la brique → échec ;
+ *   6. la brique `charts` s'importe réellement en ESM et expose l'API attendue
  *      (5 constructeurs + getCss + version alignée sur le manifeste).
+ *
+ * CE QUI N'EST PAS VÉRIFIÉ : la CORRESPONDANCE des types avec le JS. Les .d.ts
+ * sont écrits à la main (aucun tsc sur du JS non typé) : le pin détecte une
+ * DÉSYNCHRONISATION de version/empreinte, jamais une déclaration fausse pour
+ * une version donnée.
+ *
+ * QUAND LE CHECK SIGNALE UNE DÉSYNCHRONISATION : relire le .d.ts de la brique
+ * concernée face à son `.js` (nouvelle API ? renommages ?), le corriger, puis
+ * `node scripts/generate-holaf-checksums.mjs --accept-types` (fige la version
+ * courante + l'empreinte) et relancer ce check.
  *
  * NB — pas de contrôle CSS : Pi-Web n'extrait AUCUN CSS de brique. Les .js sont
  * importés par des modules ES bundlés par Vite et chaque brique injecte son
@@ -32,6 +46,7 @@ import {
   CHECKSUMS_FILE,
   MANIFEST_FILE,
   PINNED_BRICKS,
+  TYPES_PIN_FILE,
   VENDOR_DIR,
   brickFile,
   importBrick,
@@ -61,6 +76,10 @@ const CHARTS_METHODS = ["barsStacked", "stackedArea", "lines", "hbars", "pie", "
 
 const checksums = await readJson(CHECKSUMS_FILE, "holaf-checksums.json");
 const manifest = await readJson(MANIFEST_FILE, "holaf-manifest.json");
+const typesPin = await readJson(TYPES_PIN_FILE, "holaf-types.json");
+if (typesPin !== null && (typesPin.bricks === null || typeof typesPin.bricks !== "object")) {
+  fail("holaf-types.json : champ « bricks » absent ou invalide.");
+}
 
 if (checksums !== null && manifest !== null) {
   const pinned = checksums.bricks;
@@ -116,6 +135,48 @@ if (checksums !== null && manifest !== null) {
       // 4. Déclarations TypeScript présentes (convention Pi-Web).
       if (!presentFiles.has(typesFile(brick))) {
         fail(`${typesFile(brick)} manquante (déclarations de la brique « ${brick} »).`);
+        continue;
+      }
+
+      // 5. … et toujours celles validées pour CETTE version de la brique.
+      const dtsFile = typesFile(brick);
+      let dtsText;
+      try {
+        dtsText = await readFile(join(VENDOR_DIR, dtsFile), "utf8");
+      } catch (error) {
+        fail(`${dtsFile} illisible : ${reason(error)}`);
+        continue;
+      }
+      const pinnedTypes = typesPin?.bricks;
+      if (pinnedTypes === null || typeof pinnedTypes !== "object" || Array.isArray(pinnedTypes)) {
+        fail("holaf-types.json : champ « bricks » absent ou invalide.");
+        continue;
+      }
+      const typesEntry = pinnedTypes[brick];
+      if (typesEntry === null || typeof typesEntry !== "object") {
+        fail(
+          `${dtsFile} n'a aucune empreinte de types dans holaf-types.json (relire les déclarations puis lancer scripts/generate-holaf-checksums.mjs --accept-types).`,
+        );
+        continue;
+      }
+      if (typesEntry.version !== pin.version) {
+        fail(
+          `${brick} : le .d.ts (${dtsFile}) date de la version ${String(typesEntry.version)}, la brique est en ${pin.version} — VÉRIFIER LES TYPES (API/renommages) puis relancer scripts/generate-holaf-checksums.mjs --accept-types.`,
+        );
+      } else if (typesEntry.sha256 !== sha256(dtsText)) {
+        fail(
+          `${dtsFile} a été modifié sans réenregistrer son empreinte de types (relancer scripts/generate-holaf-checksums.mjs --accept-types après relecture).`,
+        );
+      } else {
+        ok(`${brick} — ${dtsFile} aligné sur la version ${pin.version} (sha256 ${sha256(dtsText).slice(0, 12)}…).`);
+      }
+    }
+
+    for (const brick of Object.keys(typesPin?.bricks ?? {})) {
+      if (pinned !== null && !Object.prototype.hasOwnProperty.call(pinned, brick)) {
+        fail(
+          `holaf-types.json : entrée « ${brick} » sans brique épinglée correspondante (entrée morte à retirer).`,
+        );
       }
     }
 
@@ -164,6 +225,7 @@ if (errors.length > 0) {
   process.exit(1);
 }
 const pinnedCount = checksums && checksums.bricks ? Object.keys(checksums.bricks).length : 0;
+const typesCount = typesPin && typesPin.bricks ? Object.keys(typesPin.bricks).length : 0;
 console.log(
-  `OK — ${pinnedCount} briques épinglées conformes, manifeste aligné, déclarations présentes, brique charts importable.`,
+  `OK — ${pinnedCount} briques épinglées conformes, manifeste aligné, ${typesCount} déclarations .d.ts alignées sur leur version, brique charts importable.`,
 );

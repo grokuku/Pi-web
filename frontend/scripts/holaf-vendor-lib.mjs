@@ -9,13 +9,22 @@
  * duplication CSS. Le présent garde-fou ne pinne donc que les `.js` VERBATIM
  * (et vérifie que chaque brique possède bien ses déclarations `.d.ts`).
  *
+ * DETTE `.d.ts` : les déclarations sont écrites À LA MAIN (pas de génération
+ * depuis du JS non typé), donc rien ne garantit mécaniquement qu'elles décrivent
+ * encore la brique. D'où un SECOND pin, `holaf-types.json` : version de brique
+ * dont le `.d.ts` reflète les types + empreinte du `.d.ts`. Une mise à jour de
+ * brique change la version du manifeste sans toucher ce pin → le check échoue
+ * en réclamant une relecture des types (au lieu de casser le typage en silence).
+ *
  * Les briques sont copiées VERBATIM depuis /projects/holaf-lib ; le CLI holaf
  * n'existe pas sur GitHub. Ce dossier constitue l'invariant côté dépôt :
  *
  *   - generate-holaf-checksums.mjs : après un install/upgrade, fige les
- *     empreintes SHA-256 des .js vendorisés dans holaf-checksums.json ;
+ *     empreintes SHA-256 des .js vendorisés dans holaf-checksums.json ; avec
+ *     `--accept-types`, fige aussi holaf-types.json (après relecture) ;
  *   - check-holaf-vendor.mjs : VÉRIFIE le tout (CI) — toute dérive entre les
- *     fichiers committés et les empreintes pinnées échoue (code 1).
+ *     fichiers committés et les empreintes pinnées échoue (code 1), y compris
+ *     un `.d.ts` manquant ou désynchronisé de la version de la brique.
  *
  * Aucun accès réseau : tout est lu depuis frontend/src/vendor/holaf/.
  */
@@ -37,6 +46,15 @@ export const MANIFEST_FILE = join(VENDOR_DIR, "holaf-manifest.json");
 
 /** Empreintes pinnées (générées par scripts/generate-holaf-checksums.mjs). */
 export const CHECKSUMS_FILE = join(VENDOR_DIR, "holaf-checksums.json");
+
+/**
+ * Pin des DÉCLARATIONS TypeScript maison (`.d.ts`), volontairement SÉPARÉ des
+ * empreintes de `.js` : il enregistre la version de brique dont chaque `.d.ts`
+ * reflète les types, plus son empreinte. Régénéré par
+ * `generate-holaf-checksums.mjs --accept-types`, APRÈS relecture des types —
+ * jamais automatiquement, sinon plus rien ne détecterait la désynchronisation.
+ */
+export const TYPES_PIN_FILE = join(VENDOR_DIR, "holaf-types.json");
 
 /** Briques holaf-lib consommées par Pi-Web (le manifeste local les suit). */
 export const PINNED_BRICKS = ["viewport", "toast", "icons", "tokens", "charts", "toolchip"];

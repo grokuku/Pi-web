@@ -1,0 +1,35 @@
+{
+  "$comment": "GÉNÉRÉ par frontend/scripts/generate-holaf-checksums.mjs --accept-types — déclarations .d.ts maison : version de brique dont elles reflètent les types + empreinte du .d.ts. Régénérer UNIQUEMENT après relecture des types (ne pas éditer à la main).",
+  "bricks": {
+    "viewport": {
+      "file": "holaf-viewport.d.ts",
+      "version": "0.1.3",
+      "sha256": "ee0aed561d2ff6e95b00f5076580a58406bd58cf5096f4ed989a45655a37fe29"
+    },
+    "toast": {
+      "file": "holaf-toast.d.ts",
+      "version": "0.8.0",
+      "sha256": "7e1712a5103e0f9873fbcc68895be0f76774ad0800857f25279ed297e5f21505"
+    },
+    "icons": {
+      "file": "holaf-icons.d.ts",
+      "version": "0.1.7",
+      "sha256": "1b6883c1cfb003af1f32bd5c1dbfae63da4700a0bd4808133e2ea9e56a857aca"
+    },
+    "tokens": {
+      "file": "holaf-tokens.d.ts",
+      "version": "0.6.0",
+      "sha256": "0f2e2f8d3a912d245cdacfa73d052666db2b8bcf299f65e75bd8869ba88ad926"
+    },
+    "charts": {
+      "file": "holaf-charts.d.ts",
+      "version": "0.5.0",
+      "sha256": "8429264a72545f7b0cdc012e95ec2a047b162f12e93edb99e2db466a4be60c1d"
+    },
+    "toolchip": {
+      "file": "holaf-chat-toolchip.d.ts",
+      "version": "0.2.0",
+      "sha256": "a4b0acd710dd02b992483f901692697f9da57c99cd45d506c4fbf86d4ad60047"
+    }
+  }
+}

@@ -10,6 +10,7 @@
     "test": "vitest run",
     "check:vendor": "node scripts/check-holaf-vendor.mjs",
     "vendor:checksums": "node scripts/generate-holaf-checksums.mjs",
+    "vendor:types": "node scripts/generate-holaf-checksums.mjs --accept-types",
     "bench": "vitest bench --run --reporter=verbose"
   },
   "dependencies": {
