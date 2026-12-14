@@ -87,6 +87,30 @@ describe("ToolCallRow — outil indisponible (harness)", () => {
     expect(screen.getByText("bash ls · exit 0 · 1 lignes")).toBeTruthy();
     expect(screen.queryByText(/unavailable/)).toBeNull();
   });
+
+  it("compteur ×N affiché seulement pour un groupe de ≥ 2 appels", () => {
+    const { container: single } = render(
+      <I18nProvider>
+        <ToolCallRow toolCall={tc({ name: "read", args: { path: "a.ts" }, output: "ok" })} blockId="m6:tool:t6" turnFailed={false} />
+      </I18nProvider>,
+    );
+    // Appel isolé : rendu INCHANGÉ (aucun compteur).
+    expect(single.textContent).not.toContain("×");
+    cleanup();
+    const { container: grouped } = render(
+      <I18nProvider>
+        <ToolCallRow
+          toolCall={tc({ name: "read", args: { path: "a.ts" }, output: "ok" })}
+          blockId="m7:tool:t7"
+          turnFailed={false}
+          groupCount={3}
+        />
+      </I18nProvider>,
+    );
+    expect(grouped.textContent).toContain("×3");
+    // Le titre (i18n) explique le regroupement, sans remplacer le libellé d'outil.
+    expect(screen.getByTitle("3 identical consecutive calls")).toBeTruthy();
+  });
 });
 
 describe("ToolResultRow — outil indisponible (résultat orphelin d'historique)", () => {

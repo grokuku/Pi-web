@@ -3,5 +3,6 @@
   "toast": "0.8.0",
   "icons": "0.1.7",
   "tokens": "0.6.0",
-  "charts": "0.5.0"
+  "charts": "0.5.0",
+  "toolchip": "0.2.0"
 }

@@ -102,6 +102,8 @@ export const fr = {
     // ── Aperçu d'output des tool calls (streaming) ──
     toolOutput: "Sortie de l'outil",
     toolOutputChars: (chars: string) => `${chars} caractères`,
+    // ── Regroupement ×N des appels d'outils identiques consécutifs ──
+    toolCallGrouped: (count: number) => `${count} appels identiques consécutifs`,
     // ── Outil indisponible dans le mode courant (erreur SDK « Tool X not found ») ──
     // Famille déduite du nom : outil d'exécution → mode harness (déléguer) ;
     // « delegate » → mode code (travail direct) ; autre → générique.

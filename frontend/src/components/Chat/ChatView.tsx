@@ -31,6 +31,7 @@ import { routeSubagentEnvelope, resetSubagentRuns, insertDatedRuns, delegateAnch
 import { DatedSubAgentBlock } from "./SubAgentBlock";
 import { DaySeparator } from "./DaySeparator";
 import { withDaySeparators } from "../../utils/day-separator";
+import { groupToolCalls, indexToolCallGroups } from "../../utils/tool-call-groups";
 import { loadChatCache, saveChatCache } from "../../utils/chat-local-cache";
 import { resolveScrollAction } from "../../utils/chat-scroll";
 import { promptMessageType, clientTimeZone, newClientMsgId } from "../../utils/session-sync";
@@ -1906,13 +1907,19 @@ function formatChars(n: number): string {
 //   override utilisateur.
 // - Erreur → auto-dépli forcé (isError, exit≠0 bash, ou turn LLM échoué).
 // - Aperçu type tail -f : les 8 DERNIÈRES lignes de l'output, auto-scroll bas.
-export const ToolCallRow = memo(function ToolCallRow({ toolCall, blockId, turnFailed, isLastRunning = false }: {
+// - REGROUPEMENT ×N (calculé AU RENDU, jamais dans le réducteur) : un appel
+//   identique au précédent n'affiche pas de compteur à lui seul — c'est la
+//   TÊTE du groupe (premier appel de la série consécutive) qui porte `×N`
+//   (`groupCount`, ≥ 2). Un appel isolé garde exactement le rendu d'avant.
+export const ToolCallRow = memo(function ToolCallRow({ toolCall, blockId, turnFailed, isLastRunning = false, groupCount = 1 }: {
   toolCall: ToolCallInfo;
   blockId: string;
   // Vrai si le turn LLM porteur a échoué (stopReason error / errorMessage).
   turnFailed: boolean;
   // Vrai si ce tool call est le DERNIER en cours de son groupe (message).
   isLastRunning?: boolean;
+  // Nombre d'appels identiques CONSÉCUTIFS dont celui-ci est la tête (1 = isolé).
+  groupCount?: number;
 }) {
   const { t } = useTranslation();
   const hasOutput = !!toolCall.output && toolCall.output.trim().length > 0;
@@ -1977,6 +1984,16 @@ export const ToolCallRow = memo(function ToolCallRow({ toolCall, blockId, turnFa
         <>
           <span>{running ? "⏳" : failed ? "❌" : "📝"}</span>
           <span className="font-bold">{toolName(toolCall)}</span>
+          {/* Compteur ×N : N appels identiques consécutifs regroupés à
+              l'affichage (absent pour un appel isolé). */}
+          {groupCount > 1 && (
+            <span
+              className="tabular-nums text-hacker-accent/80"
+              title={t('chat.toolCallGrouped', groupCount)}
+            >
+              ×{groupCount}
+            </span>
+          )}
           <span className="text-hacker-text-dim/40" aria-hidden="true">—</span>
           <span className="text-hacker-text-dim">{description}</span>
           {/* Résumé d'outil (100 % frontend, ~100 chars ; title = texte complet) */}
@@ -2270,6 +2287,18 @@ const AssistantGroup = memo(function AssistantGroup({ messages, onRetry }: { mes
             if (msg.toolCalls[k].isStreaming) lastActiveIdx = k;
           }
           const tcById = new Map(msg.toolCalls.map((tc, idx) => [tc.id, { tc, idx }]));
+          // Regroupement d'AFFICHAGE des appels identiques CONSÉCUTIFS (×N),
+          // calculé ici — au RENDU, dans l'ordre réel des segments — et jamais
+          // dans le réducteur (pi-events.ts ignore tout du regroupement, et
+          // DisplayMessage n'est pas modifié). Une entrée non-outil du fil
+          // (texte, réflexion) coupe le groupe ; un bloc `delegate` (pseudo bloc
+          // sous-agent) ne fusionne jamais.
+          const toolGroups = indexToolCallGroups(
+            groupToolCalls(
+              segs.map((s) => (s.kind === "toolCall" ? tcById.get(s.toolCallId)?.tc ?? null : null)),
+              { breakOn: (call) => call.name === "delegate" },
+            ),
+          );
           const showThinkingPlaceholder = msg._streaming && segs.length === 0;
 
           return (
@@ -2323,6 +2352,9 @@ const AssistantGroup = memo(function AssistantGroup({ messages, onRetry }: { mes
                 const entry = tcById.get(seg.toolCallId);
                 if (!entry) return null;
                 const { tc, idx } = entry;
+                // ×N : seul le PREMIER appel d'un groupe de ≥ 2 affiche le
+                // compteur (un appel isolé garde le rendu d'origine).
+                const groupMeta = toolGroups.get(tc.id);
                 return (
                   <div key={`tc-${seg.toolCallId}`} className="px-3 flex flex-col gap-1.5 py-1.5">
                     {tc.name === "delegate" ? (
@@ -2336,6 +2368,7 @@ const AssistantGroup = memo(function AssistantGroup({ messages, onRetry }: { mes
                         blockId={`${msg.id}:tool:${tc.id}`}
                         turnFailed={turnFailed}
                         isLastRunning={idx === lastActiveIdx}
+                        groupCount={groupMeta?.leader ? groupMeta.count : 1}
                       />
                     )}
                   </div>

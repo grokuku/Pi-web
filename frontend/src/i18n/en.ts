@@ -102,6 +102,8 @@ export const en = {
     // ── Tool call output preview (streaming) ──
     toolOutput: "Tool output",
     toolOutputChars: (chars: string) => `${chars} chars`,
+    // ── ×N grouping of identical consecutive tool calls ──
+    toolCallGrouped: (count: number) => `${count} identical consecutive calls`,
     // ── Tool unavailable in the current mode (SDK error “Tool X not found”) ──
     // Family inferred from the name: execution tool → harness mode (delegate);
     // “delegate” → code mode (work directly); otherwise → generic.

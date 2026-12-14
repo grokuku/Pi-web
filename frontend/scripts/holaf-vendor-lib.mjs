@@ -39,16 +39,24 @@ export const MANIFEST_FILE = join(VENDOR_DIR, "holaf-manifest.json");
 export const CHECKSUMS_FILE = join(VENDOR_DIR, "holaf-checksums.json");
 
 /** Briques holaf-lib consommées par Pi-Web (le manifeste local les suit). */
-export const PINNED_BRICKS = ["viewport", "toast", "icons", "tokens", "charts"];
+export const PINNED_BRICKS = ["viewport", "toast", "icons", "tokens", "charts", "toolchip"];
+
+/**
+ * Clés de brique dont le fichier source ne suit PAS `holaf-<brique>.js`.
+ * La famille chat de holaf-lib est rangée dans `js/chat/` : `scripts/holaf
+ * install` copie le BASENAME à plat, d'où `holaf-chat-toolchip.js` pour la
+ * brique `toolchip` (même règle pour les futures briques `chat*`).
+ */
+const BRICK_BASENAMES = { toolchip: "holaf-chat-toolchip" };
 
 /** Convention du vendoring Pi-Web : fichier = holaf-<brique>.js (+ .d.ts). */
 export function brickFile(brick) {
-  return `holaf-${brick}.js`;
+  return `${BRICK_BASENAMES[brick] ?? `holaf-${brick}`}.js`;
 }
 
 /** Déclarations TypeScript de la brique (convention Pi-Web : à côté du .js). */
 export function typesFile(brick) {
-  return `holaf-${brick}.d.ts`;
+  return `${BRICK_BASENAMES[brick] ?? `holaf-${brick}`}.d.ts`;
 }
 
 /** Empreinte SHA-256 (hex), avec fins de ligne LF comme dans le dépôt. */

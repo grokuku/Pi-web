@@ -19,6 +19,18 @@
 
 import type { DisplayMessage } from "../types";
 
+// ── DÉCISION (bascule holaf) : la brique `holaf-chat-error` N'EST PAS adoptée ──
+// 1. Les entrées diffèrent : la brique normalise un CODE d'hôte (`stream_idle`,
+//    `http_error`, …) qu'aucun producteur Pi-Web n'émet ; ici on classifie le
+//    TEXTE brut du provider (statut HTTP, réf. fournisseur, 10 natures fines).
+// 2. Le mapping n'est pas direct : `http_error` recouvrirait à lui seul six
+//    `LlmErrorKind` (server, overloaded, rate_limit, quota, auth, bad_request),
+//    et la brique n'extrait ni `httpStatus`, ni `ref`, ni la redaction des
+//    secrets (`redactSecrets`), ni la troncature du détail (400 car.).
+// 3. `describeError` ne rend que des chaînes ANGLAISES, alors que
+//    ProviderErrorCard consomme des CLÉS i18n + 4 arguments (modèle,
+//    fournisseur, réf., détail) : déléguer dégraderait la carte. Rien n'est changé.
+
 // ── Classification ─────────────────────────────────────────────────────────
 
 export type LlmErrorKind =

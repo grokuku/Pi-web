@@ -25,6 +25,11 @@
       "file": "holaf-charts.js",
       "version": "0.5.0",
       "sha256": "dd9c8bc3765b944160a13d7194e03b7c8974f93055350eb28a672b8ef3d954c1"
+    },
+    "toolchip": {
+      "file": "holaf-chat-toolchip.js",
+      "version": "0.2.0",
+      "sha256": "3980eba41c68164805b023ae33c3e13d8e851195912ec8c04e69bb992763b420"
     }
   }
 }
