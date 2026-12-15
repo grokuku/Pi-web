@@ -3,6 +3,7 @@ import { PiLogo } from "../common/PiLogo";
 import { useTranslation } from "../../i18n";
 import { resolveActivityDisplay } from "../../utils/activity-label";
 import { EMPTY_CONTEXT_STATS, hasKnownContextSize, type ContextStats } from "../../utils/context-usage";
+import { requestOpenModelSelector } from "../../utils/open-model-selector";
 
 interface Props {
   activeProject: Project | null;
@@ -53,6 +54,29 @@ export function StatusBar({
     t,
   );
 
+  // ── Modèle de la session : jamais un état muet ni un nom opaque ──
+  // Trois cas de « modèle fantôme » — exactement ceux qui mènent au « No API key
+  // found for the selected model » du SDK :
+  //   1. `session.model` absent ;
+  //   2. `provider === "unknown"` (sentinelle du SDK ET de `migrateModel`) ;
+  //   3. modèle introuvable dans la bibliothèque ⇒ le backend l'annonce via
+  //      `modelResolved: false` (champ additif de `getSessionInfo`).
+  // Avant : la barre n'affichait RIEN (le nom n'existait pas) et l'utilisateur
+  // ne comprenait pas l'erreur qui suivait. Maintenant : état EXPLICITE, cliquable
+  // → il ouvre le sélecteur de modèle.
+  const modelUnresolved =
+    !!session &&
+    (!session.model || session.model.provider === "unknown" || session.modelResolved === false);
+  // Identifiant brut : affiché SEULEMENT s'il est lisible (jamais un nom inventé,
+  // jamais la sentinelle « unknown »).
+  const rawModelId = session?.model
+    ? session.model.id || session.model.modelId || null
+    : null;
+  const readableModelId =
+    typeof rawModelId === "string" && rawModelId && rawModelId !== "unknown" && rawModelId.length <= 48
+      ? rawModelId
+      : null;
+
   return (
     <div className="h-8 status-glow bg-hacker-surface flex items-center px-3 gap-3 text-[11px] shrink-0">
       {/* Project info */}
@@ -95,14 +119,28 @@ export function StatusBar({
       )}
 
       {/* Model */}
-      {session?.model?.name && (
+      {modelUnresolved ? (
+        <>
+          <button
+            type="button"
+            data-testid="status-model-missing"
+            onClick={() => requestOpenModelSelector()}
+            title={session?.modelError || t('statusBar.modelMissingTooltip')}
+            className="text-hacker-warn hover:text-hacker-accent cursor-pointer underline decoration-dotted whitespace-nowrap"
+          >
+            ⚠ {t('statusBar.modelMissing')}
+            {readableModelId && <span className="ml-1 opacity-70">({readableModelId})</span>}
+          </button>
+          <span className="text-hacker-border-bright">│</span>
+        </>
+      ) : session?.model?.name ? (
         <>
           <span className="text-hacker-text-dim">
             {session.model.name}
           </span>
           <span className="text-hacker-border-bright">│</span>
         </>
-      )}
+      ) : null}
 
       {/* Active mode */}
       {activeMode && activeMode !== "code" && (

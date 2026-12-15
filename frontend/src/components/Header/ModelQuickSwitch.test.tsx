@@ -20,9 +20,10 @@
  *     bouton (le projet a déjà corrigé ce défaut).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../i18n";
 import { ModelQuickSwitch } from "./ModelQuickSwitch";
+import { requestOpenModelSelector } from "../../utils/open-model-selector";
 import type { AgentMode } from "../../types";
 
 const PROJECT_ID = "8ea1c87a-5081-4780-9ca8-24ae1975450b";
@@ -521,5 +522,121 @@ describe("structure accessible", () => {
     expect(sw.getAttribute("role")).toBe("switch");
     // Aucun <div> porteur de ces attributs.
     expect(sw.closest("div[role='switch']")).toBeNull();
+  });
+});
+
+// ── ① Le repli muet est SIGNALÉ ──
+// Défaut d'origine : quand le `modelId` du mode n'existe plus dans la
+// bibliothèque (fournisseur/modèle supprimé), la résolution retombait
+// SILENCIEUSEMENT sur un autre modèle — l'utilisateur croyait avoir choisi X
+// et en obtenait Y (puis « No API key found for the selected model »).
+describe("① modèle du mode introuvable → repli SIGNALÉ", () => {
+  const ORPHAN_LIBRARY = {
+    models: [{ id: "m-defaut", providerId: "p1", modelId: "qwen-balanced", name: "Qwen4 Balanced" }],
+    defaultModelId: "m-defaut",
+    projectModes: {
+      [PROJECT_ID]: {
+        code: { modelId: "m-fantome" },
+        harness: { modelId: null, enabled: false, config: { agents: [], synthesize: true } },
+        activeMode: "code",
+      },
+    },
+  };
+
+  function stubOrphanLibrary() {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/api/providers")) return ok([]);
+      if (isModeRoute(u)) {
+        return ok({
+          code: { modelId: "m-fantome" },
+          harness: { modelId: null, enabled: false, config: { agents: [], synthesize: true } },
+          activeMode: "code",
+        });
+      }
+      return ok(ORPHAN_LIBRARY);
+    }));
+  }
+
+  it("affiche un marqueur VISIBLE + l'info-bulle « repli sur X »", async () => {
+    stubOrphanLibrary();
+    render(
+      <I18nProvider>
+        <ModelQuickSwitch activeMode="code" activeProjectId={PROJECT_ID} onModelApplied={vi.fn()} />
+      </I18nProvider>,
+    );
+    const selector = screen.getByTestId("model-selector");
+    // Le repli reste appliqué (le sélecteur montre le modèle de repli)…
+    await waitFor(() => expect(selector.textContent).toContain("Qwen4 Balanced"));
+    // …mais il n'est plus muet.
+    const hint = screen.getByTestId("mode-model-fallback-hint");
+    expect(hint.textContent).toContain("repli");
+    expect(hint.getAttribute("title")).toBe("Modèle du mode introuvable — repli sur Qwen4 Balanced");
+    expect(selector.getAttribute("title")).toContain("repli sur Qwen4 Balanced");
+  });
+
+  it("aucun marqueur quand le modèle du mode existe (non-régression)", async () => {
+    renderControl({ activeMode: "code" });
+    const selector = screen.getByTestId("model-selector");
+    await waitFor(() => expect(selector.textContent).toContain("Qwen4 Balanced"));
+    expect(screen.queryByTestId("mode-model-fallback-hint")).toBeNull();
+    expect(selector.getAttribute("title")).not.toContain("introuvable");
+  });
+});
+
+// ── ① Action : « choisir un modèle » ouvre CE sélecteur ──
+describe("① ouverture du sélecteur demandée depuis l'extérieur (barre de statut)", () => {
+  it("la demande ouvre la liste des modèles", async () => {
+    renderControl({ activeMode: "code" });
+    const selector = screen.getByTestId("model-selector");
+    await waitFor(() => expect(selector.textContent).toContain("Qwen4 Balanced"));
+    expect(screen.queryByText("Deepseek Fast")).toBeNull();
+
+    act(() => { requestOpenModelSelector(); });
+
+    await waitFor(() => expect(screen.getByText("Deepseek Fast")).toBeTruthy());
+  });
+
+  it("mode harness (sélecteur grisé) : la demande n'ouvre RIEN", async () => {
+    renderControl({ activeMode: "harness" });
+    await waitFor(() => expect(screen.getByTestId("routing-switch").getAttribute("aria-checked")).toBe("true"));
+
+    act(() => { requestOpenModelSelector(); });
+
+    expect(screen.queryByText("Deepseek Fast")).toBeNull();
+  });
+});
+
+// ③ côté client : un refus (400) de la route ne doit pas passer pour un succès.
+describe("③ changement de modèle refusé par la route (400)", () => {
+  it("n'annonce aucun succès et journalise l'erreur", async () => {
+    const onModelApplied = vi.fn();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: any) => {
+      const method = init?.method || "GET";
+      const u = String(url);
+      if (u.includes("/api/providers")) return ok([]);
+      if (method === "PUT" && isModeRoute(u)) {
+        return { ok: false, status: 400, json: async () => ({ error: "Modèle inconnu dans la bibliothèque : m-fantome" }) } as any;
+      }
+      return ok(LIBRARY);
+    }));
+
+    render(
+      <I18nProvider>
+        <ModelQuickSwitch activeMode="code" activeProjectId={PROJECT_ID} onModelApplied={onModelApplied} />
+      </I18nProvider>,
+    );
+    const selector = screen.getByTestId("model-selector");
+    await waitFor(() => expect(selector.textContent).toContain("Qwen4 Balanced"));
+
+    fireEvent.click(selector);
+    await waitFor(() => expect(screen.getByText("Deepseek Fast")).toBeTruthy());
+    const before = onModelApplied.mock.calls.length;
+    fireEvent.click(screen.getByText("Deepseek Fast"));
+
+    await waitFor(() => expect(consoleError).toHaveBeenCalled());
+    expect(onModelApplied.mock.calls.length).toBe(before);
+    consoleError.mockRestore();
   });
 });

@@ -149,6 +149,19 @@ export function ModelLibraryModal({ onClose, session, onModelApplied }: Props) {
 
 // ── Providers Tab ─────────────────────────────────────────
 
+/** Message d'erreur lisible d'une réponse HTTP en échec (jamais un secret). */
+async function responseError(res: Response): Promise<string> {
+  try {
+    const data = await res.json();
+    if (data && typeof data === "object" && typeof (data as any).error === "string" && (data as any).error) {
+      return (data as any).error as string;
+    }
+  } catch { /* corps non JSON → statut seul */ }
+  return `HTTP ${res.status}`;
+}
+
+type TestResult = { ok: boolean; message: string };
+
 export function ProvidersTab({ providers, setProviders, setError }: {
   providers: ProviderConfig[];
   setProviders: (p: ProviderConfig[]) => void;
@@ -157,6 +170,12 @@ export function ProvidersTab({ providers, setProviders, setError }: {
   const { t } = useTranslation();
   const [editing, setEditing] = useState<ProviderConfig | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  // Clé du test EN COURS (id du provider pour la ligne, `panel:<id>` pour le
+  // panneau d'édition). Un seul test à la fois → tous les boutons désactivés.
+  const [testingKey, setTestingKey] = useState<string | null>(null);
+  // Résultat du dernier test, PERSISTANT (affiché dans la ligne / le panneau)
+  // jusqu'au prochain test ou jusqu'à une modification du fournisseur.
+  const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
 
   // « Ajouter » et « Modifier » sont MUTUELLEMENT EXCLUSIFS : ouvrir l'un
   // ferme l'autre. Sans cela, showAdd (testé en premier) restait vrai et
@@ -166,31 +185,82 @@ export function ProvidersTab({ providers, setProviders, setError }: {
   // Fermer un panneau libère les deux états (retour à la liste/au bouton Ajouter).
   const closePanel = () => { setShowAdd(false); setEditing(null); };
 
+  const clearResult = (key: string) => {
+    setTestResults(prev => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
   const handleDelete = async (id: string) => {
+    setError(""); // toute nouvelle action repart d'une bannière propre
     try {
-      await fetch(`/api/providers/${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        setError(await responseError(res));
+        return;
+      }
       setProviders(providers.filter(p => p.id !== id));
+      clearResult(id);
     } catch (e: any) { setError(e.message); }
   };
 
-  const handleTest = async (id: string) => {
+  /**
+   * Teste un fournisseur. `override` (panneau d'édition) permet de tester la
+   * clé/URL SAISIE mais NON ENREGISTRÉE : la route accepte `req.body.apiKey` et
+   * n'écrit alors pas le statut (persist:false côté serveur).
+   */
+  const runTest = async (id: string, key: string, override?: { baseUrl?: string; apiKey?: string }) => {
+    setError("");
+    setTestingKey(key);
+    const startedAt = performance.now();
+    const fail = (msg: string) => {
+      setTestResults(prev => ({ ...prev, [key]: { ok: false, message: t('modelLibrary.testFailure', msg) } }));
+      setError(msg);
+    };
     try {
-      const res = await fetch(`/api/providers/${id}/test`, { method: "POST" });
-      const data = await res.json();
-      if (data.ok) {
-        // Refresh providers to get updated discoveredModels
-        const refreshRes = await fetch("/api/providers");
-        setProviders(await refreshRes.json());
-      } else {
-        setError(data.error || t('modelLibrary.connectionFailed'));
+      const res = await fetch(`/api/providers/${id}/test`, {
+        method: "POST",
+        ...(override ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(override) } : {}),
+      });
+      const data: any = await res.json().catch(() => null);
+      const durationMs = typeof data?.durationMs === "number" ? data.durationMs : Math.round(performance.now() - startedAt);
+      if (!res.ok) {
+        fail((data && typeof data.error === "string" && data.error) || `HTTP ${res.status}`);
+        return;
       }
-    } catch (e: any) { setError(e.message); }
+      if (data?.ok) {
+        const models = Array.isArray(data.models) ? data.models : [];
+        setTestResults(prev => ({
+          ...prev,
+          [key]: { ok: true, message: t('modelLibrary.testSuccess', models.length, durationMs / 1000) },
+        }));
+        // Un test réussi EFFACE l'erreur antérieure (défaut : erreur collante).
+        setError("");
+        // Statut + modèles découverts ont changé côté serveur : on relit.
+        const refreshRes = await fetch("/api/providers");
+        if (refreshRes.ok) {
+          const list = await refreshRes.json();
+          if (Array.isArray(list)) setProviders(list);
+        }
+      } else {
+        fail(data?.error || t('modelLibrary.connectionFailed'));
+      }
+    } catch (e: any) {
+      fail(e?.message || t('modelLibrary.connectionFailed'));
+    } finally {
+      setTestingKey(null);
+    }
   };
 
   return (
     <div className="space-y-2">
       {providers.map(p => {
         const preset = PROVIDER_PRESETS[p.type] || PROVIDER_PRESETS["openai-compatible"];
+        const rowTesting = testingKey === p.id;
+        const result = testResults[p.id];
         return (
           <div key={p.id} className="border border-hacker-border bg-hacker-surface/50">
             <div className="flex items-center gap-2 px-3 py-2">
@@ -206,9 +276,14 @@ export function ProvidersTab({ providers, setProviders, setError }: {
               }`}>
                 {p.connectionStatus === "ok" ? t('modelLibrary.connected') : p.connectionStatus === "error" ? t('modelLibrary.error') : t('modelLibrary.untested')}
               </span>
-              <button onClick={() => handleTest(p.id)}
-                className="btn-hacker text-[0.6875rem] px-2 py-0.5 flex items-center gap-1">
-                <HolafIcon name="test-tube" size={10} /> {t('modelLibrary.test')}
+              <button onClick={() => runTest(p.id, p.id)}
+                disabled={testingKey !== null}
+                aria-busy={rowTesting}
+                title={t('modelLibrary.testSavedConfig')}
+                className="btn-hacker text-[0.6875rem] px-2 py-0.5 flex items-center gap-1 disabled:opacity-50">
+                {rowTesting
+                  ? <><HolafIcon name="refresh" size={10} className="animate-spin" /> {t('modelLibrary.testing')}</>
+                  : <><HolafIcon name="test-tube" size={10} /> {t('modelLibrary.test')}</>}
               </button>
               <button onClick={() => openEdit(p)}
                 className="text-hacker-text-dim hover:text-hacker-accent"><HolafIcon name="edit" size={11} /></button>
@@ -216,6 +291,12 @@ export function ProvidersTab({ providers, setProviders, setError }: {
                 className="text-hacker-text-dim hover:text-hacker-error"><HolafIcon name="trash" size={11} /></button>
             </div>
             {p.baseUrl && <div className="px-3 pb-1.5 text-[0.6875rem] text-hacker-text-dim truncate">{p.baseUrl}</div>}
+            {result && (
+              <div role="status" aria-live="polite"
+                className={`px-3 pb-1.5 text-[0.6875rem] break-words ${result.ok ? "text-hacker-accent" : "text-hacker-error"}`}>
+                {result.message}
+              </div>
+            )}
           </div>
         );
       })}
@@ -234,14 +315,21 @@ export function ProvidersTab({ providers, setProviders, setError }: {
           key="new"
           provider={null}
           onSave={async (config) => {
+            setError("");
             try {
               const res = await fetch("/api/providers", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(config),
               });
+              if (!res.ok) {
+                // Échec : le panneau RESTE ouvert et l'erreur du serveur s'affiche.
+                setError(await responseError(res));
+                return;
+              }
               const newP = await res.json();
               setProviders([...providers, newP]);
+              clearResult(newP?.id);
               closePanel();
             } catch (e: any) { setError(e.message); }
           }}
@@ -251,15 +339,28 @@ export function ProvidersTab({ providers, setProviders, setError }: {
         <ProviderEditPanel
           key={editing.id}
           provider={editing}
+          testing={testingKey === `panel:${editing.id}`}
+          testBusy={testingKey !== null}
+          testResult={testResults[`panel:${editing.id}`]}
+          onTest={(override) => runTest(editing.id, `panel:${editing.id}`, override)}
           onSave={async (config) => {
+            setError("");
             try {
               const res = await fetch(`/api/providers/${editing.id}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(config),
               });
+              if (!res.ok) {
+                // Échec : le panneau RESTE ouvert et l'erreur du serveur s'affiche.
+                setError(await responseError(res));
+                return;
+              }
               const updated = await res.json();
               setProviders(providers.map(p => p.id === editing.id ? updated : p));
+              // Le fournisseur a changé : l'ancien résultat de test n'est plus valable.
+              clearResult(editing.id);
+              clearResult(`panel:${editing.id}`);
               closePanel();
             } catch (e: any) { setError(e.message); }
           }}
@@ -277,19 +378,26 @@ export function ProvidersTab({ providers, setProviders, setError }: {
 
 // ── Provider Edit/Add Panel ──────────────────────────────
 
-function ProviderEditPanel({ provider, onSave, onCancel }: {
+function ProviderEditPanel({ provider, onSave, onCancel, onTest, testing, testBusy, testResult }: {
   provider: ProviderConfig | null;
   onSave: (config: any) => void;
   onCancel: () => void;
+  onTest?: (override: { baseUrl?: string; apiKey?: string }) => void;
+  testing?: boolean;
+  testBusy?: boolean;
+  testResult?: TestResult;
 }) {
   const { t } = useTranslation();
   const isEdit = !!provider;
   const preset = provider ? PROVIDER_PRESETS[provider.type] : null;
+  // La clé n'est JAMAIS renvoyée en clair par l'API (seulement `hasApiKey`) :
+  // le champ démarre donc TOUJOURS vide et non pré-rempli.
+  const hasStoredKey = !!provider?.hasApiKey;
 
   const [name, setName] = useState(provider?.name || "");
   const [type, setType] = useState<ProviderType>(provider?.type || "ollama");
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl || PROVIDER_PRESETS.ollama.defaultBaseUrl);
-  const [apiKey, setApiKey] = useState(provider?.apiKey || "");
+  const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   // Appels LLM simultanés vers ce provider : pré-rempli avec la valeur du
   // provider, sinon le défaut (3). Champ vide/invalide → message clair.
@@ -304,7 +412,7 @@ function ProviderEditPanel({ provider, onSave, onCancel }: {
     setName(provider?.name || "");
     setType(provider?.type || "ollama");
     setBaseUrl(provider?.baseUrl || PROVIDER_PRESETS.ollama.defaultBaseUrl);
-    setApiKey(provider?.apiKey || "");
+    setApiKey(""); // la clé n'est jamais renvoyée par l'API
     setMaxCalls(String(effectiveProviderCalls(provider?.maxConcurrentCalls)));
     setMaxCallsError(false);
   }, [provider?.id]);
@@ -371,12 +479,18 @@ function ProviderEditPanel({ provider, onSave, onCancel }: {
           <div className="flex gap-1">
             <input value={apiKey} onChange={e => setApiKey(e.target.value)}
               type={showKey ? "text" : "password"}
+              placeholder={hasStoredKey ? t('modelLibrary.apiKeyStoredPlaceholder') : ""}
               className="input-hacker flex-1 text-xs" />
             <button onClick={() => setShowKey(!showKey)}
               className="btn-hacker text-xs px-2">
               {showKey ? <HolafIcon name="eye-off" size={12} /> : <HolafIcon name="eye" size={12} />}
             </button>
           </div>
+          {hasStoredKey && (
+            <div className="text-hacker-text-dim/70 text-[0.6875rem] mt-1">
+              {t('modelLibrary.apiKeyKeepHint')}
+            </div>
+          )}
         </div>
       )}
 
@@ -410,6 +524,28 @@ function ProviderEditPanel({ provider, onSave, onCancel }: {
         </button>
         <button onClick={onCancel} className="btn-hacker text-xs px-4">{t('modelLibrary.cancel')}</button>
       </div>
+
+      {/* Test de la configuration SAISIE (clé non encore enregistrée comprise) :
+          le serveur n'écrit alors pas le statut du provider. */}
+      {isEdit && onTest && (
+        <div className="mt-2">
+          <button onClick={() => onTest({ baseUrl, ...(apiKey ? { apiKey } : {}) })}
+            disabled={testBusy || testing}
+            aria-busy={!!testing}
+            title={t('modelLibrary.testDraftConfig')}
+            className="btn-hacker text-xs px-3 flex items-center gap-1 disabled:opacity-50">
+            {testing
+              ? <><HolafIcon name="refresh" size={12} className="animate-spin" /> {t('modelLibrary.testing')}</>
+              : <><HolafIcon name="test-tube" size={12} /> {t('modelLibrary.test')}</>}
+          </button>
+          {testResult && (
+            <div role="status" aria-live="polite"
+              className={`mt-1 text-[0.6875rem] break-words ${testResult.ok ? "text-hacker-accent" : "text-hacker-error"}`}>
+              {testResult.message}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -542,14 +678,21 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
   const handleScanAll = async () => {
     setScanning(true);
     setError("");
+    const failures: string[] = [];
     try {
       const seen = new Set<string>();
       const newDiscovered: DiscoveredModel[] = [];
       for (const p of providers) {
+        const label = p.name || p.type;
         try {
           const res = await fetch(`/api/providers/${p.id}/test`, { method: "POST" });
-          const data = await res.json();
-          if (data.ok && data.models) {
+          const data: any = await res.json().catch(() => null);
+          // Un échec de scan ne doit pas être silencieux (statut HTTP ou ok:false).
+          if (!res.ok || !data?.ok) {
+            failures.push(`${label} : ${(data && typeof data.error === "string" && data.error) || `HTTP ${res.status}`}`);
+            continue;
+          }
+          if (data.models) {
             for (const m of data.models) {
               const key = `${p.id}::${m.id}`;
               if (!seen.has(key)) {
@@ -559,7 +702,7 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
             }
           }
         } catch (e: any) {
-          console.warn(`[scan] Provider ${p.name} failed:`, e.message);
+          failures.push(`${label} : ${e.message}`);
         }
       }
       setAllDiscovered(newDiscovered);
@@ -606,6 +749,7 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
       if (updatedExisting > 0) await refreshLibrary();
 
       setStatus(t('modelLibrary.scanned', providers.length, newDiscovered.length, updatedExisting));
+      if (failures.length > 0) setError(failures.join(" · "));
     } catch (e: any) { setError(e.message); }
     finally { setScanning(false); }
   };
@@ -728,9 +872,9 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
           <div className="flex items-center gap-2 px-3 py-1.5 border-b border-hacker-border bg-hacker-bg/50">
             <span className="text-hacker-accent text-[0.6875rem] font-bold tracking-wider flex-1">{t('modelLibrary.available')}</span>
             <span className="text-hacker-text-dim text-[0.6875rem]">{filteredAvailable.length}</span>
-            <button onClick={handleScanAll} disabled={scanning}
-              className="btn-hacker text-[0.6875rem] px-1.5 py-0.5 flex items-center gap-0.5" title={t('modelLibrary.rescan')}>
-              <HolafIcon name="refresh" size={9} className={scanning ? "animate-spin" : ""} /> {t('modelLibrary.update')}
+            <button onClick={handleScanAll} disabled={scanning} aria-busy={scanning}
+              className="btn-hacker text-[0.6875rem] px-1.5 py-0.5 flex items-center gap-0.5 disabled:opacity-50" title={t('modelLibrary.rescan')}>
+              <HolafIcon name="refresh" size={9} className={scanning ? "animate-spin" : ""} /> {scanning ? t('modelLibrary.testing') : t('modelLibrary.update')}
             </button>
           </div>
           {/* Available provider filter (above list) */}

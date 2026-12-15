@@ -337,6 +337,20 @@ router.put("/projects/:projectId/mode", async (req: Request, res: Response) => {
 
     let library = loadModelLibrary();
 
+    // ── ③ Refus d'un `modelId` INCONNU (avant toute écriture, avant la compaction) ──
+    // Un `modelId` absent de la bibliothèque est un lien orphelin : écrit sur
+    // disque, il faisait retomber la session sur un modèle « unknown » et le SDK
+    // répondait « No API key found for the selected model ». On répond 400 SANS
+    // RIEN écrire (ni compaction). `null` reste ACCEPTÉ : c'est la remise à
+    // zéro légitime (cf. deleteProvider, qui annule les `modelId` des modes).
+    if (modelId !== undefined && modelId !== null) {
+      if (typeof modelId !== "string" || !getModel(library, modelId)) {
+        return res.status(400).json({
+          error: `Modèle inconnu dans la bibliothèque : ${String(modelId)}`,
+        });
+      }
+    }
+
     // If compactToFit is set and we're assigning a model, check if context fits
     if (modelId && compactToFit) {
       const targetModel = getModel(library, modelId);

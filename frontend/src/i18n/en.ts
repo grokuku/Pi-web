@@ -328,6 +328,12 @@ export const en = {
     contextCompactedTooltip: (total: string) =>
       `Context compacted — the exact token count will be known on the next message (no estimate shown).\nTotal: ${total} tokens`,
     contextPercentUnknown: "—",
+    // Session model NOT resolved (missing, sentinel "unknown" provider, or
+    // removed from the library): explicit state + action (the label is a button
+    // opening the model selector).
+    modelMissing: "Model not found — pick a model",
+    modelMissingTooltip:
+      "No usable model is applied to this session (missing, unknown provider, or removed from the library) — click to pick a model",
   },
   usage: {
     title: "Usage Statistics",
@@ -678,6 +684,12 @@ export const en = {
     selectorLockedByRouting:
       "Routing decides the model — disable ROUTING to pick one manually",
     selectorHint: "Default model: it decides (code mode) and is the fallback of an empty routing category",
+    // SIGNALLED fallback: the mode's `modelId` points at a model that no longer
+    // exists in the library ⇒ the selector falls back to another model.
+    modeModelFallback: (model: string) => `Mode model not found — falling back to ${model}`,
+    modeModelFallbackShort: "fallback",
+    modelSwitchError: (detail: string) =>
+      `Model switch refused${detail ? ` — ${detail}` : ""}`,
   },
 
   // ── Model Library ──
@@ -709,6 +721,13 @@ export const en = {
     modelsAdded: "✓ Models added",
     errorPrefix: "ERROR: ",
     test: "TEST",
+    testing: "Test…",
+    testSavedConfig: "Tests the saved configuration",
+    testDraftConfig: "Tests the entered configuration (including the unsaved key)",
+    testSuccess: (n: number, s: number) => `✓ Connected — ${n} model${n > 1 ? "s" : ""} · ${s.toFixed(1)} s`,
+    testFailure: (message: string) => `✗ Failed — ${message}`,
+    apiKeyStoredPlaceholder: "•••••••• (key saved)",
+    apiKeyKeepHint: "Leave empty to keep the current key",
     addProvider: "ADD PROVIDER",
     editProvider: "EDIT PROVIDER",
     save: "SAVE",

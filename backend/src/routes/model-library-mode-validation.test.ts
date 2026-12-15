@@ -1,21 +1,33 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { modelLibraryMock, sessionMock } = vi.hoisted(() => ({
-  modelLibraryMock: {
-    loadModelLibrary: vi.fn(() => ({ models: [], projectModes: {} })),
-    setProjectModeEnabled: vi.fn(),
-    setProjectModeHarnessConfig: vi.fn(),
-    setProjectRoutingConfig: vi.fn(),
-    // Ne JAMAIS laisser la fonction réelle écrire sur disque : elle sauvegarde
-    // la bibliothèque qu'on vient de charger (mockée).
-    setProjectModeModel: vi.fn(() => ({ models: [], projectModes: {} })),
-  },
-  sessionMock: {
-    applyModeToSession: vi.fn(async () => {}),
-    // Le mode ACTIF du projet, tel que le voit l'UI (GET /mode).
-    getActiveMode: vi.fn(() => "code"),
-  },
-}));
+const { modelLibraryMock, sessionMock } = vi.hoisted(() => {
+  // Bibliothèque de test : elle DOIT contenir les modèles utilisés par les cas
+  // nominaux, car `PUT /mode` refuse désormais un `modelId` inconnu (400).
+  const library = {
+    models: [
+      { id: "m-qwen", providerId: "p1", modelId: "qwen", name: "Qwen" },
+      { id: "m-deepseek", providerId: "p1", modelId: "deepseek", name: "Deepseek" },
+    ],
+    defaultModelId: "m-qwen",
+    projectModes: {},
+  };
+  return {
+    modelLibraryMock: {
+      loadModelLibrary: vi.fn(() => library),
+      setProjectModeEnabled: vi.fn(),
+      setProjectModeHarnessConfig: vi.fn(),
+      setProjectRoutingConfig: vi.fn(),
+      // Ne JAMAIS laisser la fonction réelle écrire sur disque : elle sauvegarde
+      // la bibliothèque qu'on vient de charger (mockée).
+      setProjectModeModel: vi.fn(() => library),
+    },
+    sessionMock: {
+      applyModeToSession: vi.fn(async () => {}),
+      // Le mode ACTIF du projet, tel que le voit l'UI (GET /mode).
+      getActiveMode: vi.fn(() => "code"),
+    },
+  };
+});
 
 vi.mock("../pi/model-library.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pi/model-library.js")>()),
@@ -116,5 +128,55 @@ describe("PUT /mode — propagation immédiate du modèle choisi à la session",
     expect(modelLibraryMock.setProjectModeModel).toHaveBeenCalledWith("p1", "code", "m-qwen");
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+// ── ③ Refus d'un `modelId` inconnu (lien projet↔modèle orphelin) ──
+// Un `modelId` absent de la bibliothèque était écrit tel quel : la session
+// retombait ensuite sur un modèle « unknown » et le SDK répondait « No API key
+// found for the selected model ». La route refuse AVANT toute écriture.
+describe("PUT /mode — validation du modelId contre la bibliothèque", () => {
+  it("modelId INCONNU → 400 avec un message clair, ET RIEN n'est écrit", async () => {
+    const res = await putMode({ mode: "code", modelId: "modele-fantome" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("modele-fantome");
+    // Aucune écriture (ni modèle, ni enabled/config/routing).
+    expect(modelLibraryMock.setProjectModeModel).not.toHaveBeenCalled();
+    expect(modelLibraryMock.setProjectModeEnabled).not.toHaveBeenCalled();
+    expect(modelLibraryMock.setProjectModeHarnessConfig).not.toHaveBeenCalled();
+    expect(modelLibraryMock.setProjectRoutingConfig).not.toHaveBeenCalled();
+    // Aucune propagation à la session.
+    expect(sessionMock.applyModeToSession).not.toHaveBeenCalled();
+  });
+
+  it("modelId inconnu sur le mode harness → 400, rien n'est écrit", async () => {
+    const res = await putMode({ mode: "harness", modelId: "modele-fantome" });
+
+    expect(res.status).toBe(400);
+    expect(modelLibraryMock.setProjectModeModel).not.toHaveBeenCalled();
+  });
+
+  it("modelId INCONNU + compactToFit → 400 AVANT toute compaction", async () => {
+    const res = await putMode({ mode: "code", modelId: "modele-fantome", compactToFit: true });
+
+    expect(res.status).toBe(400);
+    expect(modelLibraryMock.setProjectModeModel).not.toHaveBeenCalled();
+  });
+
+  it("modelId VALIDE → 200 et le modèle est écrit", async () => {
+    sessionMock.getActiveMode.mockReturnValue("code");
+
+    const res = await putMode({ mode: "code", modelId: "m-qwen" });
+
+    expect(res.status).toBe(200);
+    expect(modelLibraryMock.setProjectModeModel).toHaveBeenCalledWith("p1", "code", "m-qwen");
+  });
+
+  it("modelId null → 200 (remise à zéro légitime, cf. deleteProvider)", async () => {
+    const res = await putMode({ mode: "code", modelId: null });
+
+    expect(res.status).toBe(200);
+    expect(modelLibraryMock.setProjectModeModel).toHaveBeenCalledWith("p1", "code", null);
   });
 });

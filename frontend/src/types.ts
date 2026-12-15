@@ -392,7 +392,13 @@ export interface ProviderConfig {
   name: string;           // custom display name
   type: ProviderType;
   baseUrl: string;
+  /**
+   * ⚠️ Jamais renvoyée par l'API : `toPublicProvider()` (backend) retire la clé
+   * et expose seulement `hasApiKey`. Champ conservé pour le payload d'écriture.
+   */
   apiKey?: string;
+  /** Une clé est-elle enregistrée côté serveur ? (seule information exposée) */
+  hasApiKey?: boolean;
   /** Nombre max d'appels LLM simultanés vers ce provider (défaut 3). */
   maxConcurrentCalls?: number;
   discoveredModels?: DiscoveredModel[];
@@ -496,6 +502,22 @@ export function resolveModelCapability(
 
 export interface ModeConfig {
   modelId: string | null;     // RegisteredModel.id to use for this mode (null = default)
+}
+
+/**
+ * Champs ADDITIFS (optionnels) de `getSessionInfo()` / de l'événement
+ * `session_update` (backend : `backend/src/pi/session.ts`, `getSessionInfo`) :
+ * l'état de RÉSOLUTION du modèle de la session.
+ *
+ * `modelResolved: false` ⇒ le modèle de la session n'est pas utilisable
+ * (absent, fournisseur sentinelle `unknown`, ou retiré de la bibliothèque) :
+ * l'interface doit le DIRE (`StatusBar` : « Modèle introuvable — choisir un
+ * modèle ») au lieu d'afficher un nom opaque ou rien. `modelError` porte
+ * l'explication lisible fournie par le backend.
+ */
+export interface SessionModelResolution {
+  modelResolved?: boolean;
+  modelError?: string;
 }
 
 // ── Harness types ────────────────────────────────────

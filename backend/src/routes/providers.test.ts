@@ -28,17 +28,41 @@ vi.mock("fs", () => ({
 
 vi.mock("../utils/logger.js", () => ({ logger: loggerMock }));
 
+const modelLibraryMock = vi.hoisted(() => ({
+  concurrency: { providerMaxLLMSlots: {} },
+  models: [] as any[],
+}));
+
 vi.mock("../pi/model-library.js", () => ({
-  loadModelLibrary: vi.fn(() => ({ concurrency: { providerMaxLLMSlots: {} }, models: [] })),
+  loadModelLibrary: vi.fn(() => ({
+    concurrency: { providerMaxLLMSlots: {} },
+    models: modelLibraryMock.models,
+  })),
   saveModelLibrary: vi.fn(),
+  // Utilisé par writeModelsJson (sync-providers) pour les modèles enregistrés.
+  resolveModelCapability: vi.fn(() => false),
 }));
 
 vi.mock("../pi/concurrency.js", () => ({
   concurrencyManager: { setConfig: vi.fn() },
 }));
 
+// Le rechargement du registre SDK est vérifié sans initialiser le SDK réel.
+const reloadModelRegistryMock = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../pi/session.js", () => ({ reloadModelRegistry: reloadModelRegistryMock }));
+
 import router from "./providers.js";
 import { saveProviders, type ProviderConfig } from "../pi/providers.js";
+import os from "os";
+import path from "path";
+
+const MODELS_JSON_PATH = path.join(os.homedir(), ".pi", "agent", "models.json");
+
+/** models.json tel qu'écrit par writeModelsJson (fs simulé, aucun I/O réel). */
+function modelsJson(): any {
+  const raw = fsState.files[MODELS_JSON_PATH];
+  return raw ? JSON.parse(raw) : null;
+}
 
 // ── Harnais : invocation directe du Router Express (pas de serveur HTTP) ──
 function request(method: string, url: string, body?: unknown) {
@@ -73,6 +97,8 @@ beforeEach(() => {
   fsState.files = {};
   loggerMock.info.mockClear();
   loggerMock.warn.mockClear();
+  reloadModelRegistryMock.mockClear();
+  modelLibraryMock.models = [];
 });
 
 describe("PUT /api/providers/:id — mise à jour partielle", () => {
@@ -126,5 +152,110 @@ describe("PUT /api/providers/:id — mise à jour partielle", () => {
     // La VALEUR de la clé n'apparaît nulle part dans les logs.
     expect(JSON.stringify(loggerMock.info.mock.calls)).not.toContain("sk-new-TOP-SECRET");
     expect(JSON.stringify(loggerMock.info.mock.calls)).not.toContain("sk-secret-xyz");
+  });
+});
+
+// ── Défaut ② : propagation immédiate au moteur (models.json + registre) ──
+
+describe("PUT/POST /api/providers — propagation au moteur (models.json)", () => {
+  /** models.json tel qu'il était AU MOMENT du rechargement du registre. */
+  let fileAtReload: string | undefined;
+
+  beforeEach(() => {
+    fileAtReload = undefined;
+    reloadModelRegistryMock.mockImplementation(async () => {
+      fileAtReload = fsState.files[MODELS_JSON_PATH];
+    });
+  });
+
+  it("PUT avec une nouvelle clé : models.json reçoit la clé, puis le registre est rechargé", async () => {
+    seed([{ ...seedProvider, connectionStatus: "ok" }]);
+    modelLibraryMock.models = [
+      { providerId: "p1", modelId: "gpt-x", name: "GPT X", reasoning: false, vision: false, contextWindow: 8000, maxTokens: 4096 },
+    ];
+
+    const res = await request("PUT", "/p1", { apiKey: "sk-nouvelle-cle" });
+    expect(res.status).toBe(200);
+
+    // 1) le fichier que LIT le SDK contient bien la nouvelle clé
+    const written = modelsJson();
+    expect(written?.providers?.p1?.apiKey).toBe("sk-nouvelle-cle");
+    // 2) le registre a été rechargé APRÈS l'écriture du fichier (ordre)
+    expect(reloadModelRegistryMock).toHaveBeenCalledTimes(1);
+    expect(fileAtReload).toContain("sk-nouvelle-cle");
+  });
+
+  it("PUT d'un champ sans impact (maxConcurrentCalls) : models.json est régénéré quand même", async () => {
+    seed([{ ...seedProvider, connectionStatus: "ok" }]);
+    modelLibraryMock.models = [
+      { providerId: "p1", modelId: "gpt-x", name: "GPT X", reasoning: false, vision: false, contextWindow: 8000, maxTokens: 4096 },
+    ];
+
+    await request("PUT", "/p1", { maxConcurrentCalls: 4 });
+
+    expect(modelsJson()?.providers?.p1?.baseUrl).toBe("https://api.example.com/v1");
+    expect(reloadModelRegistryMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("POST d'un provider : models.json est régénéré et le registre rechargé", async () => {
+    const res = await request("POST", "/", {
+      name: "Local",
+      type: "ollama",
+      baseUrl: "http://localhost:11434/v1",
+      apiKey: "ollama",
+    });
+    expect(res.status).toBe(200);
+    const newId = res.body.id;
+
+    const written = modelsJson();
+    expect(written?.providers?.[newId]?.baseUrl).toBe("http://localhost:11434/v1");
+    expect(reloadModelRegistryMock).toHaveBeenCalledTimes(1);
+    expect(fileAtReload).toContain(newId);
+  });
+});
+
+// ── Défaut ③ : le badge « ✓ CONNECTÉ » ne doit plus mentir ──
+
+describe("PUT /api/providers/:id — invalidation du badge de connexion", () => {
+  const connected: ProviderConfig = {
+    ...seedProvider,
+    connectionStatus: "ok",
+    connectionError: undefined,
+    lastTestedAt: "2025-01-01T00:00:00.000Z",
+    discoveredModels: [{ id: "gpt-x", name: "GPT X" }],
+  };
+
+  it("changer l'apiKey ⇒ connectionStatus = untested", async () => {
+    seed([connected]);
+    const res = await request("PUT", "/p1", { apiKey: "sk-autre" });
+    expect(res.status).toBe(200);
+    expect(res.body.connectionStatus).toBe("untested");
+    expect(res.body.discoveredModels).toHaveLength(1); // la liste reste valable
+  });
+
+  it("changer la baseUrl ⇒ connectionStatus = untested + discoveredModels vidés", async () => {
+    seed([connected]);
+    const res = await request("PUT", "/p1", { baseUrl: "https://autre.example.com/v1" });
+    expect(res.status).toBe(200);
+    expect(res.body.connectionStatus).toBe("untested");
+    expect(res.body.discoveredModels).toEqual([]);
+  });
+
+  it("effacer connectionError / lastTestedAt lors de l'invalidation", async () => {
+    seed([{ ...connected, connectionStatus: "error", connectionError: "ECONNREFUSED" }]);
+    const res = await request("PUT", "/p1", { apiKey: "sk-autre" });
+    expect(res.body.connectionStatus).toBe("untested");
+    expect(res.body.connectionError).toBeUndefined();
+    expect(res.body.lastTestedAt).toBeUndefined();
+  });
+
+  it("ne PAS invalider pour maxConcurrentCalls ni pour un renvoi de la même clé", async () => {
+    seed([connected]);
+    const res = await request("PUT", "/p1", { maxConcurrentCalls: 8 });
+    expect(res.body.connectionStatus).toBe("ok");
+    expect(res.body.discoveredModels).toHaveLength(1);
+
+    const res2 = await request("PUT", "/p1", { apiKey: "sk-secret-xyz" });
+    expect(res2.body.connectionStatus).toBe("ok");
   });
 });

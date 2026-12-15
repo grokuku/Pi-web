@@ -7,6 +7,7 @@ import { useTranslation } from "../../i18n";
 import { useAnchorPosition } from "../../hooks/useAnchorPosition";
 import { RoutingConfigModal } from "../Modals/RoutingConfigModal";
 import { toast } from "../../utils/holaf-toast";
+import { onOpenModelSelectorRequest } from "../../utils/open-model-selector";
 import { thinkingLevelsForModel, clampThinkingLevel, resolveModelCapability, DEFAULT_ROUTING_CONFIG } from "../../types";
 import type { ModelLibrary, RegisteredModel, AgentMode, ProjectModeConfig, ProjectModeState, ProviderConfig, RoutingConfig } from "../../types";
 
@@ -156,10 +157,33 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
     return library?.models[0] || null;
   };
 
+  /**
+   * `modelId` du mode + modèle RETENU, en SIGNALANT le repli :
+   * quand le `modelId` enregistré pour le mode n'existe plus dans la
+   * bibliothèque (fournisseur ou modèle supprimé, ou `modelId` invalide écrit
+   * avant la validation de `PUT /mode`), la résolution retombait
+   * SILENCIEUSEMENT sur le modèle par défaut : l'utilisateur croyait avoir
+   * choisi un modèle et en obtenait un autre (puis « No API key found for the
+   * selected model » côté SDK). Le repli reste (il évite une session sans
+   * modèle), mais il est désormais AFFICHÉ.
+   */
+  const resolveModeModel = (
+    mode: AgentMode,
+  ): { model: RegisteredModel | null; orphanedModelId: string | null } => {
+    const configuredId = (pm as any)[mode]?.modelId as string | null | undefined;
+    const model = getModelForMode(mode);
+    const orphaned =
+      configuredId && library && !library.models.some(m => m.id === configuredId)
+        ? configuredId
+        : null;
+    return { model, orphanedModelId: orphaned };
+  };
+
   // Modèle affiché par le sélecteur = MODÈLE PAR DÉFAUT du projet (mode code).
   // C'est aussi le repli explicite d'une catégorie de routage vide (backend :
   // pickRoutingDefaultModel → projectModes[<id>].code.modelId).
-  const defaultModel = getModelForMode(SELECTOR_MODE);
+  const { model: defaultModel, orphanedModelId: orphanedSelectorModelId } =
+    resolveModeModel(SELECTOR_MODE);
 
   const [compactConfirm, setCompactConfirm] = useState<{ modelId: string; currentTokens: number; newWindow: number } | null>(null);
 
@@ -276,14 +300,23 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
   const doSwitchModel = async (modelId: string, compactToFit: boolean) => {
     if (!activeProjectId) return;
     try {
-      await fetch(`/api/model-library/projects/${activeProjectId}/mode`, {
+      const res = await fetch(`/api/model-library/projects/${activeProjectId}/mode`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: SELECTOR_MODE, modelId, compactToFit }),
       });
+      // La route refuse désormais un `modelId` inconnu (400) : sans ce contrôle,
+      // l'échec serait muet et l'écran continuerait d'afficher l'ancien modèle.
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
       await loadLibrary();
       onModelApplied?.();
-    } catch (e) { console.error("[ModelQuickSwitch] Failed to switch model:", e); }
+    } catch (e: any) {
+      console.error("[ModelQuickSwitch] Failed to switch model:", e);
+      toast(t('modelSwitch.modelSwitchError', e?.message || ""), "error");
+    }
   };
 
   /**
@@ -314,6 +347,17 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
     loadProviders();
     setMenuOpen(true);
   };
+
+  // Ouverture demandée depuis l'extérieur (barre de statut : « Modèle introuvable
+  // — choisir un modèle »). Même garde que le clic : sélecteur grisé en mode
+  // harness ⇒ on n'ouvre rien (le routage décide).
+  useEffect(() => {
+    return onOpenModelSelectorRequest(() => {
+      if (selectorLocked) return;
+      loadProviders();
+      setMenuOpen(true);
+    });
+  }, [selectorLocked, loadProviders]);
 
   const getShortModelName = (model: RegisteredModel | null): string => {
     if (!model) return "—";
@@ -420,7 +464,13 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
         aria-expanded={menuOpen}
         aria-haspopup="menu"
         aria-label={t('modelSwitch.code')}
-        title={selectorLocked ? t('modelSwitch.selectorLockedByRouting') : t('modelSwitch.selectorHint')}
+        title={
+          selectorLocked
+            ? t('modelSwitch.selectorLockedByRouting')
+            : orphanedSelectorModelId
+            ? t('modelSwitch.modeModelFallback', getShortModelName(defaultModel))
+            : t('modelSwitch.selectorHint')
+        }
         className={`flex items-center gap-1.5 px-2 py-1 min-w-0 transition-opacity ${
           selectorLocked
             ? "opacity-50 cursor-not-allowed text-hacker-text-dim"
@@ -432,6 +482,17 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
           {t('modelSwitch.code')}
         </span>
         <span className="text-xs max-w-[9rem] truncate">{getShortModelName(defaultModel)}</span>
+        {/* Repli SIGNALÉ (visible, pas seulement en info-bulle) : le modèle
+            enregistré pour le mode n'existe plus dans la bibliothèque. */}
+        {orphanedSelectorModelId && (
+          <span
+            data-testid="mode-model-fallback-hint"
+            title={t('modelSwitch.modeModelFallback', getShortModelName(defaultModel))}
+            className="text-hacker-warn text-[10px] shrink-0 whitespace-nowrap"
+          >
+            ⚠ {t('modelSwitch.modeModelFallbackShort')}
+          </span>
+        )}
         <HolafIcon
           name="chevron-down"
           size={10}

@@ -479,8 +479,8 @@ function migrateFromOldFormat(data: any): ModelLibrary {
 
 function migrateModel(m: any): RegisteredModel {
   const model: RegisteredModel = {
-    id: m.id || makeModelId(m.providerId || m.provider || "unknown", m.modelId || ""),
-    providerId: m.providerId || m.provider || "unknown",
+    id: m.id || makeModelId(m.providerId || m.provider || UNKNOWN_PROVIDER, m.modelId || ""),
+    providerId: m.providerId || m.provider || UNKNOWN_PROVIDER,
     modelId: m.modelId || m.name || "",
     name: m.name || m.modelId || "",
     isDefault: m.isDefault || false,
@@ -623,6 +623,92 @@ export function getModeModel(library: ModelLibrary, projectId: string, mode: Age
   }
   // Fall back to default model
   return getDefaultModel(library);
+}
+
+// ── Résolution du modèle de la SESSION (garde-fou « modèle fantôme ») ──
+
+/**
+ * Sentinelle « fournisseur inconnu » : MÊME valeur que le SDK Pi (le libellé
+ * « No API key found for the selected model » n'apparaît QUE pour ce provider).
+ * Utilisée par `migrateModel` quand une entrée n'a pas de `providerId`.
+ */
+export const UNKNOWN_PROVIDER = "unknown";
+
+/** Forme minimale du modèle de session (celle que expose `getSessionInfo`). */
+export interface SessionModelLike {
+  provider?: string | null;
+  id?: string | null;
+  modelId?: string | null;
+}
+
+export interface SessionModelState {
+  /** Le modèle de la session est-il réellement utilisable ? */
+  modelResolved: boolean;
+  /** Explication lisible quand `modelResolved === false` (absente sinon). */
+  modelError?: string;
+}
+
+/**
+ * Le modèle de la session est-il RÉSOLU ? (fonction PURE — testable sans SDK)
+ *
+ * Trois cas de « modèle fantôme », ceux qui mènent au « No API key found for the
+ * selected model » du SDK :
+ *   1. aucun modèle appliqué (`null` / `undefined`) ;
+ *   2. fournisseur sentinelle `unknown` (entrée migrée sans `providerId`, ou
+ *      repli du SDK) ;
+ *   3. `provider/modelId` absent de la bibliothèque (lien projet↔modèle
+ *      orphelin : fournisseur ou modèle supprimé, `modelId` invalide écrit
+ *      avant la validation de `PUT /mode`).
+ *
+ * ⚠️ Bibliothèque VIDE : aucun référentiel pour juger l'appartenance — on ne
+ * condamne alors que les cas 1 et 2 (pas de faux « introuvable » pour un modèle
+ * venu d'un `models.json` non géré par Pi-Web).
+ */
+export function resolveSessionModelState(
+  model: SessionModelLike | null | undefined,
+  library: ModelLibrary | null | undefined,
+): SessionModelState {
+  const provider = typeof model?.provider === "string" ? model.provider : "";
+  const rawId =
+    typeof model?.id === "string" && model.id
+      ? model.id
+      : typeof model?.modelId === "string"
+        ? model.modelId
+        : "";
+
+  if (!model || (!provider && !rawId)) {
+    return {
+      modelResolved: false,
+      modelError: "Aucun modèle appliqué à la session — choisir un modèle dans la bibliothèque",
+    };
+  }
+  if (!rawId) {
+    return {
+      modelResolved: false,
+      modelError: `Modèle sans identifiant (fournisseur « ${provider} ») — choisir un modèle dans la bibliothèque`,
+    };
+  }
+  if (provider === UNKNOWN_PROVIDER) {
+    return {
+      modelResolved: false,
+      modelError: `Modèle « ${rawId} » sans fournisseur (inconnu) — choisir un modèle dans la bibliothèque`,
+    };
+  }
+
+  const models = library?.models ?? [];
+  if (models.length > 0) {
+    const found = models.some(
+      (m) => (m.modelId === rawId || m.id === rawId) && (!provider || m.providerId === provider),
+    );
+    if (!found) {
+      return {
+        modelResolved: false,
+        modelError: `Modèle « ${provider ? `${provider}/` : ""}${rawId} » introuvable dans la bibliothèque — choisir un modèle`,
+      };
+    }
+  }
+
+  return { modelResolved: true };
 }
 
 export function getProjectModeConfig(library: ModelLibrary, projectId: string): ProjectModeConfig {

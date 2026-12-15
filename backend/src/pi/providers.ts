@@ -1139,11 +1139,35 @@ export async function backfillAllOllamaProvidersReasoningLevels(): Promise<numbe
 
 // ── Test connection ───────────────────────────────────
 
-export async function testProviderConnection(provider: ProviderConfig): Promise<{
+export interface ProviderTestResult {
   ok: boolean;
   models: DiscoveredModel[];
   error?: string;
-}> {
+  /** Durée réelle du test (ms) — affichée par l'UI (« 1,2 s »). */
+  durationMs: number;
+}
+
+/**
+ * Teste la connexion d'un provider.
+ *
+ * `persist: false` : le résultat n'est PAS écrit dans providers.json. Utilisé
+ * quand le test porte sur une config NON ENREGISTRÉE (clé/URL saisies dans le
+ * panneau d'édition) : persister `connectionStatus: "ok"` ferait mentir le
+ * badge sur la config réellement sauvegardée.
+ */
+export async function testProviderConnection(
+  provider: ProviderConfig,
+  options: { persist?: boolean } = {}
+): Promise<ProviderTestResult> {
+  const startedAt = Date.now();
+  const result = await runConnectionTest(provider, options.persist !== false);
+  return { ...result, durationMs: Date.now() - startedAt };
+}
+
+async function runConnectionTest(
+  provider: ProviderConfig,
+  persist: boolean
+): Promise<{ ok: boolean; models: DiscoveredModel[]; error?: string }> {
   const preset = PROVIDER_PRESETS[provider.type];
   const baseUrl = provider.baseUrl || preset.defaultBaseUrl;
   const apiKey = provider.apiKey || (provider.type === "ollama" ? "ollama" : undefined);
@@ -1227,22 +1251,26 @@ export async function testProviderConnection(provider: ProviderConfig): Promise<
     // backfill, un modèle au nom opaque reste `vision: false` pour toujours.
     await backfillRegisteredModelVision(provider, models);
 
-    // Update provider status
-    updateProvider(provider.id, {
-      discoveredModels: models,
-      connectionStatus: "ok",
-      connectionError: undefined,
-      lastTestedAt: new Date().toISOString(),
-    });
+    // Update provider status (sauf test sur une config non enregistrée)
+    if (persist) {
+      updateProvider(provider.id, {
+        discoveredModels: models,
+        connectionStatus: "ok",
+        connectionError: undefined,
+        lastTestedAt: new Date().toISOString(),
+      });
+    }
 
     return { ok: true, models };
   } catch (e: any) {
-    // Update provider status
-    updateProvider(provider.id, {
-      connectionStatus: "error",
-      connectionError: e.message,
-      lastTestedAt: new Date().toISOString(),
-    });
+    // Update provider status (sauf test sur une config non enregistrée)
+    if (persist) {
+      updateProvider(provider.id, {
+        connectionStatus: "error",
+        connectionError: e.message,
+        lastTestedAt: new Date().toISOString(),
+      });
+    }
 
     return { ok: false, models: [], error: e.message };
   }

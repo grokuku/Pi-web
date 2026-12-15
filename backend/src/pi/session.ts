@@ -14,7 +14,9 @@ import {
   getModel,
   setProjectActiveMode,
   resolveModelCapability,
+  resolveSessionModelState,
 } from "./model-library.js";
+import { getPiAgentDir } from "./agent-dir.js";
 import type { AgentMode, RegisteredModel } from "./model-library.js";
 import type { Route, SignalsInput, ThinkingLevel } from "./routing-types.js";
 import { classifierTypeOf, confidenceThresholdFor, DEFAULT_SYSTEM_ONE_CONFIDENCE_THRESHOLD } from "./routing-types.js";
@@ -83,8 +85,12 @@ import { getProject, getAllProjects } from "../projects/manager.js";
 import { logger } from "../utils/logger.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Répertoire de configuration global du SDK (identique à getDefaultAgentDir() du SDK).
-const PI_AGENT_DIR = path.join(os.homedir(), ".pi", "agent");
+// Répertoire de configuration global du SDK : MÊME résolveur que le SDK
+// (`PI_CODING_AGENT_DIR` sinon `~/.pi/agent`) — cf. agent-dir.ts. Évalué
+// paresseusement pour suivre l'environnement au moment de l'usage.
+function getAgentDir(): string {
+  return getPiAgentDir();
+}
 
 /**
  * Compute a project-specific session directory.
@@ -691,10 +697,11 @@ When editing, respect each sub-project's folder. Each sub-project has its OWN gi
     // Loader explicite : reproduit exactement le loader par défaut du SDK et y
     // ajoute l'extension inline qui pilote le prompt système (contexte projet +
     // mémoire + bannière/instructions de mode).
-    const settingsManager = SettingsManager.create(cwd, PI_AGENT_DIR);
+    const agentDir = getAgentDir();
+    const settingsManager = SettingsManager.create(cwd, agentDir);
     const resourceLoader = new DefaultResourceLoader({
       cwd,
-      agentDir: PI_AGENT_DIR,
+      agentDir,
       settingsManager,
       // [prompt Pi-Web, MCP du SDK] — l'extension MCP connecte ses serveurs au
       // `session_start`, émis par `bindPiWebExtensions` juste après la création.
@@ -1001,6 +1008,17 @@ export function getSession(projectId: string): PiSessionState | undefined {
  */
 export function getProjectSession(projectId: string): PiSessionState | undefined {
   return sessionsByProject.get(projectId);
+}
+
+/**
+ * RÉSERVÉ AUX TESTS : enregistre (ou retire avec `null`) une session factice
+ * dans `sessionsByProject`. La map est privée et `createPiSession` exige le SDK
+ * complet : sans ce seam, `getSessionInfo`/`sendPrompt` (état de résolution du
+ * modèle) ne seraient pas testables. Aucun autre usage.
+ */
+export function __setSessionStateForTests(projectId: string, state: PiSessionState | null): void {
+  if (state === null) sessionsByProject.delete(projectId);
+  else sessionsByProject.set(projectId, state);
 }
 
 /**
@@ -1426,7 +1444,13 @@ export async function sendPrompt(
         console.log("[prompt] Model applied, continuing to send...");
       }
     } catch (e: any) {
-      console.warn(`[prompt] Failed to sync model:`, e.message);
+      // ② NE PLUS AVALER : un modèle non applicable laisse la session sur un
+      // modèle fantôme — le SDK répondait alors « No API key found for the
+      // selected model ». On remonte une erreur exploitable (le handler WS la
+      // relaie à l'UI via `{ type: "error", projectId, error }`).
+      const detail = sanitizeErrorText(e?.message || String(e));
+      console.error(`[prompt] Failed to sync model:`, detail);
+      throw new Error(`Modèle du projet indisponible : ${detail}`);
     }
   }
 
@@ -1533,6 +1557,26 @@ export async function sendPrompt(
         break;
       }
     }
+  }
+
+  // ── Garde finale « modèle non résolu » ──
+  // Les slash-commands traitées ci-dessus ne parlent pas au LLM (on ne les
+  // bloque donc pas). Ici, on va appeler `session.prompt()` : si la session n'a
+  // toujours pas de modèle utilisable (absent, fournisseur sentinelle
+  // `unknown`, ou modèle retiré de la bibliothèque), on refuse AVEC un message
+  // clair au lieu de laisser le SDK échouer sur « No API key found for the
+  // selected model ». L'erreur remonte au client WS (`{ type: "error" }`).
+  let modelState: { modelResolved: boolean; modelError?: string } = { modelResolved: true };
+  try {
+    modelState = resolveSessionModelState(state.session.model as any, loadModelLibrary());
+  } catch (e: any) {
+    // Bibliothèque illisible : on ne bloque pas le prompt (le SDK tranchera).
+    console.warn("[prompt] État du modèle non vérifiable:", sanitizeErrorText(e?.message || String(e)));
+  }
+  if (!modelState.modelResolved) {
+    const msg = modelState.modelError || "Modèle du projet introuvable";
+    console.error(`[prompt] Prompt refusé (projet ${projectId}) : ${msg}`);
+    throw new Error(msg);
   }
 
   // ── Gestion des images : fallback vers le modèle vision si nécessaire ──
@@ -2375,6 +2419,21 @@ export function getSessionInfo(projectId?: string) {
 
   if (!state?.session) return null;
 
+  // ── État de RÉSOLUTION du modèle de la session ──
+  // Champs ADDITIFS (optionnels côté frontend) : ils permettent à l'UI de ne
+  // jamais afficher un « modèle fantôme ». Sans eux, la barre de statut
+  // n'affichait rien quand `model` valait `null`/`unknown`, et le SDK émettait
+  // ensuite « No API key found for the selected model ».
+  let modelState: { modelResolved: boolean; modelError?: string };
+  try {
+    modelState = resolveSessionModelState(state.session.model as any, loadModelLibrary());
+  } catch (e: any) {
+    // Bibliothèque illisible : on ne condamne pas le modèle, mais on le DIT
+    // (jamais de silence sur cet état).
+    modelState = { modelResolved: true };
+    console.warn(`[session] État du modèle non vérifiable pour ${state.projectId}:`, e?.message || e);
+  }
+
   return {
     sessionId: state.session.sessionId,
     sessionFile: state.session.sessionFile,
@@ -2393,6 +2452,10 @@ export function getSessionInfo(projectId?: string) {
           reasoning: !!(state.session.model as any).reasoning,
         }
       : null,
+    // Modèle RÉELLEMENT utilisable ? (`false` ⇒ l'UI affiche « modèle
+    // introuvable » + action, au lieu d'un nom opaque ou d'un vide).
+    modelResolved: modelState.modelResolved,
+    ...(modelState.modelError ? { modelError: modelState.modelError } : {}),
     messageCount: state.session.messages?.length || 0,
     // On n'inclut volontairement pas les messages complets ici : le payload
     // `connected`/`session_update` serait trop lourd (risque de blocage sur
@@ -2527,7 +2590,15 @@ async function applyModelAndThinking(
   if (!state?.session) return;
   const session = state.session;
 
-  if (!model) return;
+  // ② PLUS DE RETOUR MUET : sans modèle, la session restait sur le sentinelle
+  // « unknown » et le SDK émettait « No API key found for the selected model ».
+  // On journalise ET on lève une erreur exploitable par l'appelant (l'UI).
+  if (!model) {
+    const msg =
+      "Aucun modèle résolu pour ce projet (bibliothèque de modèles vide ou modèle du mode introuvable) — choisir un modèle dans la bibliothèque";
+    console.error(`[session] ${msg} (projet ${projectId})`);
+    throw new Error(msg);
+  }
 
   try {
     await reloadModelRegistry();
@@ -2649,8 +2720,15 @@ async function applyModelAndThinking(
       projectId,
     );
   } catch (e: any) {
-    console.error(`[session] Failed to apply model for ${model.providerId}/${model.modelId}:`, e.message);
+    // ② L'erreur n'est PLUS avalée : un modèle non applicable laissait la
+    // session sur un modèle fantôme (ou sur l'ancien), et le prompt partait
+    // quand même vers « No API key found for the selected model ». On remonte
+    // un message exploitable.
+    const detail = sanitizeErrorText(e?.message || String(e));
+    const msg = `Impossible d'appliquer le modèle ${model.providerId}/${model.modelId} : ${detail}`;
+    console.error(`[session] ${msg}`);
     console.log("[session] Model switch FAILED, session model is now:", (session as any).model?.id || "unknown");
+    throw new Error(msg);
   }
 }
 

@@ -328,6 +328,12 @@ export const fr = {
     contextCompactedTooltip: (total: string) =>
       `Contexte compacté — la taille exacte en jetons sera connue au prochain message (aucune estimation affichée).\nTotal : ${total} jetons`,
     contextPercentUnknown: "—",
+    // Modèle de la session NON résolu (absent, fournisseur sentinelle
+    // « unknown », ou retiré de la bibliothèque) : état explicite + action
+    // (le libellé est un bouton qui ouvre le sélecteur de modèle).
+    modelMissing: "Modèle introuvable — choisir un modèle",
+    modelMissingTooltip:
+      "Aucun modèle utilisable n'est appliqué à cette session (absent, fournisseur inconnu, ou retiré de la bibliothèque) — cliquez pour choisir un modèle",
   },
   usage: {
     title: "Statistiques d'utilisation",
@@ -683,6 +689,13 @@ export const fr = {
     selectorLockedByRouting:
       "Le routage décide du modèle — désactivez ROUTING pour choisir manuellement",
     selectorHint: "Modèle par défaut : c'est lui qui décide (mode code) et le repli d'une catégorie de routage vide",
+    // Repli SIGNALÉ : le `modelId` du mode pointe un modèle qui n'existe plus
+    // dans la bibliothèque ⇒ le sélecteur retombe sur un autre modèle.
+    modeModelFallback: (model: string) =>
+      `Modèle du mode introuvable — repli sur ${model}`,
+    modeModelFallbackShort: "repli",
+    modelSwitchError: (detail: string) =>
+      `Changement de modèle refusé${detail ? ` — ${detail}` : ""}`,
   },
 
   // ── Model Library ──
@@ -714,6 +727,13 @@ export const fr = {
     modelsAdded: "✓ Modèles ajoutés",
     errorPrefix: "ERREUR : ",
     test: "TEST",
+    testing: "Test…",
+    testSavedConfig: "Teste la configuration enregistrée",
+    testDraftConfig: "Teste la configuration saisie (clé non encore enregistrée comprise)",
+    testSuccess: (n: number, s: number) => `✓ Connecté — ${n} modèle${n > 1 ? "s" : ""} · ${s.toFixed(1).replace(".", ",")} s`,
+    testFailure: (message: string) => `✗ Échec — ${message}`,
+    apiKeyStoredPlaceholder: "•••••••• (clé enregistrée)",
+    apiKeyKeepHint: "Laissez vide pour conserver la clé actuelle",
     addProvider: "AJOUTER UN FOURNISSEUR",
     editProvider: "MODIFIER LE FOURNISSEUR",
     save: "ENREGISTRER",

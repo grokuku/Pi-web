@@ -1,13 +1,12 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import path from "path";
-import os from "os";
 import type { ProviderConfig } from "./providers.js";
 import type { RegisteredModel, ModelLibrary } from "./model-library.js";
 import { inferContextWindow, ollamaCompatOptions, reasoningLevelMapForModel, PROVIDER_PRESETS } from "./providers.js";
 import { resolveModelCapability } from "./model-library.js";
 import { resolveProviderApiKey } from "./provider-auth.js";
+import { getModelsJsonPath } from "./agent-dir.js";
 
-const MODELS_JSON_PATH = path.join(os.homedir(), ".pi", "agent", "models.json");
 const DATA_DIR = path.join(process.cwd(), ".data");
 
 // ── Write models.json for Pi SDK ──────────────────────
@@ -104,6 +103,10 @@ export async function writeModelsJson(
   }
 
   // Read existing models.json to preserve non-managed providers
+  // MÊME résolveur que le SDK (PI_CODING_AGENT_DIR sinon ~/.pi/agent) : sans ça,
+  // quand la variable est définie, Pi-Web écrivait dans un fichier que le SDK ne
+  // lit jamais.
+  const MODELS_JSON_PATH = getModelsJsonPath();
   let existing: any = {};
   try {
     if (existsSync(MODELS_JSON_PATH)) {

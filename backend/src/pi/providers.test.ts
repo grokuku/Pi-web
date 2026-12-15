@@ -668,6 +668,30 @@ describe("testProviderConnection (aucun appel réseau réel)", () => {
     expect(result).toMatchObject({ ok: false, models: [], error: "API key required for Google Gemini" });
   });
 
+  it("renvoie une durée (durationMs) chiffrée", async () => {
+    const provider = makeProvider();
+    saveProviders([provider]);
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
+    const result = await testProviderConnection(provider);
+    expect(typeof result.durationMs).toBe("number");
+    expect(result.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("persist:false (test d'une clé NON enregistrée) : le statut du provider n'est pas touché", async () => {
+    const provider = makeProvider({ connectionStatus: "untested" });
+    saveProviders([provider]);
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ data: [{ id: "m1", name: "M1" }] }) });
+
+    const result = await testProviderConnection({ ...provider, apiKey: "sk-brouillon" }, { persist: false });
+    expect(result.ok).toBe(true);
+    expect(result.models).toHaveLength(1);
+    // Rien n'est persisté : ni statut, ni découverte, ni date de test.
+    const stored = getProvider("p1")!;
+    expect(stored.connectionStatus).toBe("untested");
+    expect(stored.discoveredModels).toEqual([]);
+    expect(stored.lastTestedAt).toBeUndefined();
+  });
+
   it("google avec clé API : parse models/ et retire le préfixe", async () => {
     const provider = makeProvider({ id: "pg", type: "google", baseUrl: "", apiKey: "g-key" });
     saveProviders([provider]);
