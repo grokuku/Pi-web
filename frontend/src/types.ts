@@ -385,7 +385,7 @@ export interface SubAgentRun {
 
 // ── Providers ─────────────────────────────────────────
 
-export type ProviderType = "ollama" | "openai-compatible" | "anthropic" | "google";
+export type ProviderType = "ollama" | "openai-compatible" | "openai-responses" | "anthropic" | "google";
 
 export interface ProviderConfig {
   id: string;
@@ -438,6 +438,13 @@ export const PROVIDER_PRESETS: Record<ProviderType, {
     defaultBaseUrl: "https://api.openai.com/v1",
     requiresApiKey: true,
     description: "OpenAI-compatible API (DeepSeek, Groq, etc.)",
+  },
+  // API « Responses » : même hôte, contrat HTTP différent (`POST /responses`).
+  // Miroir du preset backend (l'`apiType` SDK n'est écrit que côté serveur).
+  "openai-responses": {
+    defaultBaseUrl: "https://api.openai.com/v1",
+    requiresApiKey: true,
+    description: "OpenAI Responses API (POST /responses, e.g. Switchy)",
   },
   anthropic: {
     defaultBaseUrl: "https://api.anthropic.com",

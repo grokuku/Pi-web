@@ -10,7 +10,7 @@
  * inconnu renvoie 404 ; un changement de `type` est refusé (400) ; la clé API
  * n'est jamais journalisée.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { fsState, loggerMock } = vi.hoisted(() => ({
   fsState: { files: {} as Record<string, string> },
@@ -51,7 +51,7 @@ vi.mock("../pi/concurrency.js", () => ({
 const reloadModelRegistryMock = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../pi/session.js", () => ({ reloadModelRegistry: reloadModelRegistryMock }));
 
-import router from "./providers.js";
+import router, { testAllowsLocalNetwork } from "./providers.js";
 import { saveProviders, type ProviderConfig } from "../pi/providers.js";
 import os from "os";
 import path from "path";
@@ -257,5 +257,51 @@ describe("PUT /api/providers/:id — invalidation du badge de connexion", () => 
 
     const res2 = await request("PUT", "/p1", { apiKey: "sk-secret-xyz" });
     expect(res2.body.connectionStatus).toBe("ok");
+  });
+});
+
+// ── POST /api/providers/:id/test — anti-SSRF (allowLocal) + découverte ──
+
+describe("POST /api/providers/:id/test — autorisation des IP privées (SSRF)", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("testAllowsLocalNetwork : types auto-hébergés oui, SaaS publics non", () => {
+    expect(testAllowsLocalNetwork("ollama")).toBe(true);
+    expect(testAllowsLocalNetwork("openai-compatible")).toBe(true);
+    // Le nouveau type vise typiquement un gateway LAN (Switchy en API Responses).
+    expect(testAllowsLocalNetwork("openai-responses")).toBe(true);
+    expect(testAllowsLocalNetwork("anthropic")).toBe(false);
+    expect(testAllowsLocalNetwork("google")).toBe(false);
+  });
+
+  it("provider openai-responses sur IP privée : test ACCEPTÉ et modèles découverts", async () => {
+    seed([{ ...seedProvider, type: "openai-responses", baseUrl: "http://10.10.0.5:3008/v1" }]);
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ data: [{ id: "gpt-6-astra" }] }) });
+
+    const res = await request("POST", "/p1/test", {});
+
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.models.map((m: any) => m.id)).toEqual(["gpt-6-astra"]);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("http://10.10.0.5:3008/v1/models");
+  });
+
+  it("provider anthropic sur IP privée : test REFUSÉ (anti-SSRF inchangé)", async () => {
+    seed([{ ...seedProvider, type: "anthropic", baseUrl: "http://10.10.0.5:3008/v1" }]);
+
+    const res = await request("POST", "/p1/test", {});
+
+    expect(res.status).toBe(400);
+    expect(String(res.body.error)).toMatch(/Blocked private address/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

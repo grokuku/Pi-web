@@ -9,6 +9,7 @@ import {
   testProviderConnection,
   toPublicProvider,
   normalizeMaxConcurrentCalls,
+  isOpenAiModelListType,
   syncConcurrencyProviderLimits,
   MAX_CONCURRENT_CALLS,
   type ProviderConfig,
@@ -214,6 +215,18 @@ router.delete("/:id", async (req: Request, res: Response) => {
 
 // ── POST test provider connection ─────────────────────
 
+/**
+ * Un test de connexion peut-il viser une IP privée / loopback ?
+ *
+ * Oui pour les types auto-hébergés (Ollama local/LAN, `openai-compatible`,
+ * `openai-responses` — ce dernier vise typiquement un gateway LAN type
+ * Switchy). Non pour les SaaS publics (anthropic, google).
+ * Exporté pour être testé directement (règle anti-SSRF).
+ */
+export function testAllowsLocalNetwork(type: ProviderType): boolean {
+  return type === "ollama" || isOpenAiModelListType(type);
+}
+
 router.post("/:id/test", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
@@ -233,9 +246,10 @@ router.post("/:id/test", async (req: Request, res: Response) => {
       (typeof req.body?.apiKey === "string" && !!req.body.apiKey && req.body.apiKey !== provider.apiKey);
 
     // SSRF : autorise les réseaux privés/loopback uniquement pour les types
-    // couramment auto-hébergés (ollama, openai-compatible). Pour anthropic et
-    // google (SaaS publics), on bloque tout sauf les IP publiques.
-    const allowLocal = testProvider.type === "ollama" || testProvider.type === "openai-compatible";
+    // couramment auto-hébergés (ollama, openai-compatible, openai-responses —
+    // ce dernier pour un gateway LAN type Switchy). Pour anthropic et google
+    // (SaaS publics), on bloque tout sauf les IP publiques.
+    const allowLocal = testAllowsLocalNetwork(testProvider.type);
     await validateHttpUrl(testProvider.baseUrl, {
       allowPrivate: allowLocal,
       allowLoopback: allowLocal,

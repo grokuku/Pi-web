@@ -187,6 +187,7 @@ describe("writeModelsJson — champ `api` = identifiant enregistré par le SDK",
     ["anthropic", "claude-sonnet-5-5", "anthropic-messages"],
     ["google", "gemini-3-1-pro", "google-generative-ai"],
     ["openai-compatible", "gpt-6-luna", "openai-completions"],
+    ["openai-responses", "gpt-6-astra", "openai-responses"],
     ["ollama", "qwen3:8b", "openai-completions"],
   ] as const)("type %s (%s) → api %s", async (type, modelId, expectedApi) => {
     const provider = makeProvider({ id: `provider_${type}`, type, apiKey: "k" });

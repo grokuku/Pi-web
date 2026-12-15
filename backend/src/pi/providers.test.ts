@@ -117,9 +117,9 @@ describe("toPublicProvider (masquage de la clé API)", () => {
 // ── PROVIDER_PRESETS ─────────────────────────────────
 
 describe("PROVIDER_PRESETS (cohérence des presets)", () => {
-  it("définit les 4 types de providers avec une URL par défaut", () => {
+  it("définit les 5 types de providers avec une URL par défaut", () => {
     expect(Object.keys(PROVIDER_PRESETS).sort()).toEqual(
-      ["anthropic", "google", "ollama", "openai-compatible"],
+      ["anthropic", "google", "ollama", "openai-compatible", "openai-responses"],
     );
     for (const preset of Object.values(PROVIDER_PRESETS)) {
       expect(preset.defaultBaseUrl).toMatch(/^https?:\/\//);
@@ -133,13 +133,26 @@ describe("PROVIDER_PRESETS (cohérence des presets)", () => {
     // → « No API provider registered for api: anthropic » à chaque requête.
     expect(PROVIDER_PRESETS.ollama.apiType).toBe("openai-completions");
     expect(PROVIDER_PRESETS["openai-compatible"].apiType).toBe("openai-completions");
+    expect(PROVIDER_PRESETS["openai-responses"].apiType).toBe("openai-responses");
     expect(PROVIDER_PRESETS.anthropic.apiType).toBe("anthropic-messages");
     expect(PROVIDER_PRESETS.google.apiType).toBe("google-generative-ai");
+  });
+
+  it("openai-responses : même forme que openai-compatible, clé requise, URL par défaut plausible", () => {
+    const responses = PROVIDER_PRESETS["openai-responses"];
+    const compat = PROVIDER_PRESETS["openai-compatible"];
+    // Même forme (clés du preset identiques) — pas de champ inventé ni manquant.
+    expect(Object.keys(responses).sort()).toEqual(Object.keys(compat).sort());
+    expect(responses.requiresApiKey).toBe(true);
+    expect(responses.defaultBaseUrl).toBe("https://api.openai.com/v1");
+    // Identifiant d'API distinct de celui des chat completions.
+    expect(responses.apiType).not.toBe(compat.apiType);
   });
 
   it("seul ollama fonctionne sans clé API", () => {
     expect(PROVIDER_PRESETS.ollama.requiresApiKey).toBe(false);
     expect(PROVIDER_PRESETS["openai-compatible"].requiresApiKey).toBe(true);
+    expect(PROVIDER_PRESETS["openai-responses"].requiresApiKey).toBe(true);
     expect(PROVIDER_PRESETS.anthropic.requiresApiKey).toBe(true);
     expect(PROVIDER_PRESETS.google.requiresApiKey).toBe(true);
   });
@@ -748,6 +761,49 @@ describe("testProviderConnection (aucun appel réseau réel)", () => {
     const result = await testProviderConnection(provider);
     expect(result.ok).toBe(true);
     expect(result.models[0].reasoningLevels).toBeUndefined();
+  });
+
+  it("openai-responses : découvre ses modèles via GET {baseUrl}/models (aucun POST /responses)", async () => {
+    const provider = makeProvider({
+      type: "openai-responses",
+      baseUrl: "http://10.10.0.5:3008/v1",
+      apiKey: "sk-x",
+    });
+    saveProviders([provider]);
+
+    const urls: string[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      urls.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          data: [
+            { id: "gpt-6-astra", object: "model", effort: { supported_levels: ["low", "high"] } },
+            { id: "gpt-6-mini", object: "model" },
+          ],
+        }),
+      };
+    });
+
+    const result = await testProviderConnection(provider);
+    expect(result.ok).toBe(true);
+    // La découverte a bien lieu (sinon : aucun modèle — le bug visé).
+    expect(result.models.map((m) => m.id)).toEqual(["gpt-6-astra", "gpt-6-mini"]);
+    expect(urls[0]).toBe("http://10.10.0.5:3008/v1/models");
+    // Les capacités DÉCLARÉES sont lues dans la même réponse (aucun /api/show).
+    expect(result.models[0].reasoningLevels).toEqual(["low", "high"]);
+    expect(urls.some((u) => u.includes("/api/show"))).toBe(false);
+    expect(urls.some((u) => u.includes("/responses"))).toBe(false);
+  });
+
+  it("openai-responses : HTTP non-OK sur /models → ok:false (pas de faux succès silencieux)", async () => {
+    const provider = makeProvider({ type: "openai-responses", baseUrl: "http://10.10.0.5:3008/v1" });
+    saveProviders([provider]);
+    fetchMock.mockResolvedValue({ ok: false, status: 500, text: async () => "boom" });
+
+    const result = await testProviderConnection(provider);
+    expect(result.ok).toBe(false);
+    expect(result.models).toEqual([]);
   });
 });
 

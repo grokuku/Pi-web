@@ -8,7 +8,7 @@ const PROVIDERS_FILE = path.join(DATA_DIR, "providers.json");
 
 // ── Types ────────────────────────────────────────────
 
-export type ProviderType = "ollama" | "openai-compatible" | "anthropic" | "google";
+export type ProviderType = "ollama" | "openai-compatible" | "openai-responses" | "anthropic" | "google";
 
 export interface ProviderConfig {
   id: string;
@@ -89,6 +89,15 @@ export const PROVIDER_PRESETS: Record<ProviderType, {
     requiresApiKey: true,
     apiType: "openai-completions",
     description: "OpenAI-compatible API (DeepSeek, Groq, etc.)",
+  },
+  // API « Responses » (`POST {baseUrl}/responses`) : même hôte, autre contrat
+  // HTTP. L'identifiant `openai-responses` est un `KnownApi` du SDK Pi
+  // (pi-ai `api/openai-responses.js`), donc écrit tel quel dans models.json.
+  "openai-responses": {
+    defaultBaseUrl: "https://api.openai.com/v1",
+    requiresApiKey: true,
+    apiType: "openai-responses",
+    description: "OpenAI Responses API (POST /responses, e.g. Switchy)",
   },
   anthropic: {
     defaultBaseUrl: "https://api.anthropic.com",
@@ -810,6 +819,21 @@ export function isOllamaProvider(provider: { type?: string; baseUrl?: string }):
   return provider.type === "ollama" || /ollama\.com|:11434/i.test(provider.baseUrl || "");
 }
 
+/**
+ * Types dont la DÉCOUVERTE de modèles passe par `GET {baseUrl}/models` au format
+ * OpenAI : `openai-compatible` (chat completions) ET `openai-responses` (API
+ * Responses). Le listing des modèles est le même endpoint (`/v1/models`) quel
+ * que soit le contrat de génération : sans ce critère partagé, un provider
+ * `openai-responses` ne découvrirait AUCUN modèle et ne lirait aucune capacité
+ * déclarée (`effort.supported_levels`).
+ *
+ * Mutualisé volontairement : la découverte (liste) et l'enrichissement des
+ * capacités partagent EXACTEMENT le même critère.
+ */
+export function isOpenAiModelListType(type: string): boolean {
+  return type === "openai-compatible" || type === "openai-responses";
+}
+
 /** Derive the native Ollama API base URL from the OpenAI-compatible base URL. */
 function deriveNativeOllamaUrl(baseUrl: string): string {
   // Remove trailing /v1 or /v1/
@@ -1178,8 +1202,8 @@ async function runConnectionTest(
     // capacités déclarées (effort.supported_levels…) SANS second appel réseau.
     let openAiEntries: unknown[] | undefined;
 
-    if (provider.type === "ollama" || provider.type === "openai-compatible") {
-      // OpenAI-compatible /v1/models endpoint
+    if (provider.type === "ollama" || isOpenAiModelListType(provider.type)) {
+      // OpenAI-compatible /v1/models endpoint (aussi valable pour l'API Responses)
       const headers: Record<string, string> = {};
       if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
 
@@ -1231,7 +1255,7 @@ async function runConnectionTest(
     }
 
     // ── Enrich with real capabilities ──
-    if (provider.type === "ollama" || provider.type === "openai-compatible") {
+    if (provider.type === "ollama" || isOpenAiModelListType(provider.type)) {
       if (isOllamaProvider(provider)) {
         // Ollama (local ET Cloud via URL) : API NATIVE /api/show (objet `thinking`).
         await enrichWithOllamaCapabilities(provider, models);

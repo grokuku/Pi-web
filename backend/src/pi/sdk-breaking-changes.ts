@@ -30,7 +30,9 @@ export interface SdkBreakingChange {
  * Sources : retour d'expérience réel des bascules 0.85.1 → 0.87.1, puis le
  * CHANGELOG publié du paquet pour 0.88 → 1.4.0 (releases 1.0.0, 1.0.1, 1.0.3,
  * 1.2.0, 1.3.0, 1.4.0 relues à la main — cf. `npm pack
- * @earendil-works/pi-coding-agent@1.4.0` → `CHANGELOG.md`).
+ * @earendil-works/pi-coding-agent@1.4.0` → `CHANGELOG.md`), puis pour
+ * 1.5.0 → 1.10.0 (sections « Breaking Changes » relues à la main — cf. `npm pack
+ * @earendil-works/pi-coding-agent@1.10.0` → `CHANGELOG.md`).
  * Toute nouvelle rupture doit être ajoutée ici lors d'une montée de version.
  */
 export const SDK_BREAKING_CHANGES: readonly SdkBreakingChange[] = [
@@ -125,6 +127,63 @@ export const SDK_BREAKING_CHANGES: readonly SdkBreakingChange[] = [
       "`generateSummary()` / `generateSummaryWithUsage()` IGNORENT leur paramètre `reserveTokens` : les résumés utilisent la limite de sortie du modèle (le réglage `compaction.reserveTokens` reste accepté mais n'a plus d'effet sur ces appels).",
       "Les handlers `before_provider_headers` ne voient plus les en-têtes d'attribution OpenRouter / NVIDIA NIM / OpenCode (retourner `null` les retire toujours).",
       "Support du terminal Rex (OSC 8, truecolor, images inline) — sans effet sur une intégration sans TUI.",
+    ],
+  },
+  {
+    version: "1.5.0",
+    summary: "1.5.0 — validation des arguments d'outils par @earendil-works/pi-schema",
+    details: [
+      "Les schémas d'outils sont validés par `@earendil-works/pi-schema` : les fonctions TypeBox hors JSON Schema (`Type.Refine()`, `Type.BigInt()`, `Type.Undefined()`, codecs, formats `Format.Set()`) ne s'appliquent plus aux arguments.",
+      "Les outils en JSON Schema brut (outils MCP) reçoivent la même coercition que les outils TypeBox (chaîne numérique → nombre, valeur seule → tableau).",
+      "Les messages de validation vus par le modèle changent de forme (`- path: missing` au lieu de `must have required properties path`).",
+    ],
+  },
+  {
+    version: "1.5.1",
+    summary: "1.5.1 — `GrepOperations.readFile` et `tools: []` omis (OpenAI-compat)",
+    details: [
+      "Les callbacks custom `GrepOperations.readFile` ne sont plus appelés pour les lignes de contexte (le champ reste accepté mais déprécié) : grep prend les lignes de contexte chez ripgrep.",
+      "Les modèles OpenAI-compat n'envoient plus `\"tools\": []` quand tous les outils sont désactivés : une passerelle qui exige `tools` dès que l'historique contient des appels d'outils doit poser `compat.requiresToolsWithToolHistory: true` dans `models.json`.",
+    ],
+  },
+  {
+    version: "1.6.0",
+    summary: "1.6.0 — composants d'extension : `render()` renvoie un tableau gelé/en cache",
+    details: [
+      "`render()` retourne désormais `readonly string[]` et `Container` renvoie le MÊME tableau en cache tant que ses enfants n'ont pas changé : un composant qui modifie la sortie en place (ou `super.render()`) doit la copier d'abord.",
+      "Sans effet sur Pi-Web, qui n'utilise pas les composants d'extension (aucune TUI).",
+    ],
+  },
+  {
+    version: "1.6.1",
+    summary: "1.6.1 — `showCacheMissNotices` remplacé par les réglages `notices.*`",
+    details: [
+      "`SettingsManager.getShowCacheMissNotices()` / `setShowCacheMissNotices()` sont SUPPRIMÉS : utiliser `getNotices()` / `setNotice()`.",
+      "Un réglage par notice : `notices.cacheMisses`, `notices.cacheWarming`, `notices.compactionCosts`, `notices.reasoningDrops` ; une valeur `showCacheMissNotices` existante est migrée vers les quatre.",
+    ],
+  },
+  {
+    version: "1.7.0",
+    summary: "1.7.0 — télémétrie d'installation supprimée",
+    details: [
+      "`enableInstallTelemetry` et `SettingsManager.getEnableInstallTelemetry()` / `setEnableInstallTelemetry()` sont supprimés, ainsi que la variable `PI_TELEMETRY` et l'appel `/api/report-install`.",
+    ],
+  },
+  {
+    version: "1.8.0",
+    summary: "1.8.0 — `getShellConfig()` (`commandTransport`) ; `SessionManager.open()` ; `openrouter-images`",
+    details: [
+      "`getShellConfig()` renvoie `commandTransport: \"env\"` pour Git Bash / tout `bash.exe` sous Windows (hors WSL) : la commande passe par la variable `SHELL_COMMAND_ENV_VAR` et non plus après `args` ; un appelant qui spawn le shell doit la définir.",
+      "`SessionManager.open(path)` sans `sessionDir` crée les nouvelles sessions (`/new`, `/fork`, `/clone`) dans le dossier de session par défaut du cwd du fichier ouvert ; `usesDefaultSessionDir()` compare désormais des dossiers. Pi-Web n'utilise que `SessionManager.create/continueRecent/list` avec un `sessionDir` explicite.",
+      "Renommage de l'API image OpenRouter chat-completions : `openrouter-images` → `openrouter-chat-images` (une entrée `models.json` avec `\"api\": \"openrouter-images\"` pour un modèle image chat-completions doit basculer).",
+    ],
+  },
+  {
+    version: "1.10.0",
+    summary: "1.10.0 — codemode : `reachesTools` ne renvoie plus d'outils",
+    details: [
+      "Le `reachesTools` du tool `codemode` renvoie zéro outil : les scripts attendent les outils encore en cours d'arrivée par les namespaces « en attente » ; une extension qui enregistre des outils tardivement dans un handler `tool_call` doit déclarer son namespace via `pi.registerPendingNamespace()`.",
+      "Sans effet sur Pi-Web, qui n'utilise ni `codemode` ni `reachesTools`.",
     ],
   },
 ];
