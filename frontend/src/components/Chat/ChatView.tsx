@@ -16,6 +16,7 @@ import { ToolCallTimer } from "./ToolCallTimer";
 import { buildToolSummaryFromCall, formatToolDuration, type UnavailableToolKind, type ToolSummaryLabels } from "../../utils/toolSummaries";
 import { countContentLines, extractSubagentResults, firstResultHeading, isSubagentResultFailed, resultBodyForMarkdown, subagentStatusLabelKey } from "../../utils/subagent-result";
 import { readDisplayDetailExpanded, writeDisplayDetailExpanded, subscribeDisplayDetail } from "../../utils/display-detail";
+import { buildUserMessageText } from "../../utils/attachment-message";
 import { useTranslation } from "../../i18n";
 import { pushOverlay, popOverlay, isTopOverlay } from "../../hooks/useOverlayStack";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -1147,14 +1148,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       return;
     }
 
-    let fullMessage = text;
-    if (attachmentRefs.length > 0) {
-      const refBlock = attachmentRefs.map(a => {
-        const icon = a.category==="image"?"🖼️":a.category==="pdf"?"📄":a.category==="audio"?"🎵":a.category==="video"?"🎬":"📎";
-        return `${icon} **${a.name}** (id: ${a.id}, ${formatFileSize(a.size)})`;
-      }).join("\n");
-      fullMessage = text.trim() ? `${refBlock}\n\n${text}` : refBlock;
-    }
+    // Message transmis au MODÈLE (cf. utils/attachment-message.ts) :
+    //  - texte + pièces jointes → `<refs>\n\n<texte>` (inchangé) ;
+    //  - pièces jointes SANS texte → `<libellé explicite>\n<refs>` : sans ce
+    //    libellé, le seul texte du message user était le bloc de références
+    //    techniques, que le modèle lit comme un message vide et commente avant
+    //    de traiter le fichier. Les `id` des refs sont conservés (analyze_file).
+    const fullMessage = buildUserMessageText(text, attachmentRefs, formatFileSize);
     if (!fullMessage) return;
     if (!text.trim() && attachmentRefs.length === 0) return;
     setError("");
