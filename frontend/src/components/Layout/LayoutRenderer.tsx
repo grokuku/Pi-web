@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect, type ReactNode } from "react";
 import { HolafIcon } from "../icons/HolafIcon";
 import { PiLogo } from "../common/PiLogo";
 import type { LayoutType, PanelId } from "../../types";
-import { PANEL_LABELS } from "../../types";
+import { PANEL_LABEL_KEYS } from "../../types";
+import { useTranslation } from "../../i18n";
 
 // ── Persistence ─────────────────────────────────────
 
@@ -75,6 +76,7 @@ export function LayoutRenderer({
   onNewWindow,
   onSizesChange,
 }: Props) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const count = orderedPanels.length;
   // ── Au-delà de 3 panneaux visibles ──
@@ -259,15 +261,15 @@ export function LayoutRenderer({
           >
             {orderedPanels.map((p) => (
               <option key={p} value={p} className="bg-hacker-surface text-hacker-text">
-                {PANEL_LABELS[p]}
+                {t(PANEL_LABEL_KEYS[p])}
               </option>
             ))}
           </select>
           <div className="flex items-center gap-1">
-            <button onClick={() => onNewWindow(panelId)} className="p-1 text-hacker-text-dim hover:text-hacker-accent" title="Open in new window">
+            <button onClick={() => onNewWindow(panelId)} className="p-1 text-hacker-text-dim hover:text-hacker-accent" title={t("common.openInNewWindow")}>
               <HolafIcon name="external-link" size={12} />
             </button>
-            <button onClick={() => onDetach(panelId)} className="p-1 text-hacker-text-dim hover:text-hacker-accent" title="Detach">
+            <button onClick={() => onDetach(panelId)} className="p-1 text-hacker-text-dim hover:text-hacker-accent" title={t("common.detach")}>
               <HolafIcon name="external-link" size={12} />
             </button>
           </div>

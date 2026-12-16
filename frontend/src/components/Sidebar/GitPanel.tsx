@@ -883,7 +883,7 @@ function GitProjectSection({
               onClick={() => doAction("pull", `/api/projects/${project.id}/git/pull`)}
               disabled={actionLoading !== null}
               className="flex-1 flex items-center justify-center gap-1 px-2 py-1 border border-hacker-border text-[0.75rem] text-hacker-text-dim hover:border-hacker-accent hover:text-hacker-accent transition-colors disabled:opacity-40"
-              title="git pull"
+              title={t("gitPanel.pullTitle")}
             >
               {actionLoading === "pull" ? (
                 <HolafIcon name="refresh" size={10} className="animate-spin" />

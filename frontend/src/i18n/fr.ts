@@ -19,6 +19,9 @@ export const fr = {
     closeRestore: "Fermer et restaurer dans la fenêtre principale",
     preview: "Ouvrir l'aperçu",
     previewDisabled: "Aucun aperçu disponible",
+    previewLabel: "APERÇU",
+    // Badge d'en-tête : nombre de projets qui streament en arrière-plan.
+    bgStreaming: (n: number) => `${n} en arrière-plan`,
     // Libellés des FAMILLES du header : les panneaux (PI/TERM/FILES/SKILLS)
     // sont groupés dans un conteneur distinct des outils (preview, CBM, stats).
     panelsGroup: "PANNEAUX",
@@ -36,7 +39,6 @@ export const fr = {
     emptySubtitle: "Sélectionnez ou créez un projet pour commencer...",
     sessionActive: "Session active — tapez un message ci-dessous pour commencer",
     noModelSelected: "Aucun modèle sélectionné",
-    llmError: "Erreur LLM — réponse vide (le process s'est arrêté). Réessayez ou vérifiez le modèle/provider.",
     timeoutError: "Interrompu : le modèle n'a pas répondu depuis 5 min",
     thoughtFor: (dur: string) => `a réfléchi ${dur}`,
     // ── Erreurs fournisseur + reprises automatiques (C1/C2/C4) ──
@@ -167,6 +169,13 @@ export const fr = {
     compactionLabel: "Compaction",
     compactionFreed: (n: number) => `${n} tokens de contexte libérés`,
     compactionSummaryLabel: "Résumé",
+    // ── Libellé du message envoyé au MODÈLE quand l'utilisateur joint des
+    //    fichiers SANS écrire de texte (cf. utils/attachment-message.ts).
+    //    Forme fonction (singulier/pluriel) : `names` = noms séparés par « , ».
+    attachmentsOnly: {
+      one: (names: string) => `[fichier joint sans texte : ${names}]`,
+      many: (names: string) => `[fichiers joints sans texte : ${names}]`,
+    },
   },
   // ── Descriptions d'outils (C1) ──
   tools: {
@@ -213,6 +222,101 @@ export const fr = {
     renderError: "ERREUR DE RENDU",
     retry: "RÉESSAYER",
     deleteProject: (m: string) => `Échec de la suppression du projet : ${m}`,
+    deleteProjectDefault: "échec de la suppression",
+    unexpectedServerResponse: "Réponse inattendue du serveur",
+    // ── Erreurs du serveur, traduites PAR CODE (i18n/error-codes.ts) ──
+    // Doctrine : le serveur parle ANGLAIS et joint un `code` ; l'interface
+    // traduit par code si elle le connaît, sinon elle affiche le texte brut.
+    // Les bornes chiffrées reprennent les constantes du backend
+    // (MAX_SLOTS=100000, file 5000..43200000 ms, silence 30000..86400000 ms).
+    server: {
+      provider: {
+        typeRequired: "Le type de fournisseur est requis.",
+        typeInvalid: "Type de fournisseur inconnu.",
+        typeImmutable: "Le type d'un fournisseur ne peut pas être modifié.",
+        maxConcurrentInvalid: "maxConcurrentCalls doit être un entier compris entre 1 et 100000.",
+        notFound: "Fournisseur introuvable.",
+        urlInvalid: "URL invalide : seules les URL http/https munies d'un nom d'hôte valide sont acceptées.",
+        testBlockedPrivate: "Adresse bloquée : les adresses privées, locales ou de lien local sont refusées pour ce type de fournisseur.",
+        testHttpError: "Le fournisseur a répondu par une erreur HTTP.",
+        keyMissing: "Une clé API est requise pour Google Gemini.",
+        testFailed: "Échec de la connexion au fournisseur (réseau, DNS ou délai dépassé).",
+      },
+      modelLibrary: {
+        modeRequired: "Le mode est requis pour régler enabled/config/routing.",
+        modelUnknown: "Modèle inconnu dans la bibliothèque.",
+        modelFieldsRequired: "providerId et modelId sont requis.",
+        sourceProjectRequired: "sourceProjectId est requis.",
+        routingRequired: "La configuration de routage est requise.",
+        noTargetProject: "Aucun projet cible pour cette portée.",
+        routingApplyFailed: "Échec de l'application du routage.",
+      },
+      sharedMemory: {
+        authRequired: "Authentification requise : requête locale, en-tête « Authorization: Bearer <jeton agent> » ou « X-API-Key: <clé librarian> » valide.",
+        readFailed: "Erreur interne lors de la lecture des mémoires.",
+        notFound: "Mémoire introuvable.",
+        contentRequired: "« content » est requis et doit être une chaîne non vide.",
+        contentTooLarge: "« content » dépasse la taille maximale de 20 Ko.",
+        bodyTooLarge: "Le corps de la requête dépasse la taille maximale de 20 Ko.",
+        typeInvalid: "Type invalide (valeurs acceptées : preference | decision | pattern ; « summary » est réservé aux checkpoints internes).",
+        titleRequired: "« title » est requis (ou doit pouvoir être dérivé d'une ligne non vide de « content »).",
+        titleNotSlugifiable: "Titre sans caractère alphanumérique.",
+        tagReserved: "Les tags commençant par « external: » sont réservés au serveur et ne peuvent pas être fournis par le client.",
+        saveFailed: "Échec de l'enregistrement de la mémoire.",
+        writeFailed: "Erreur interne lors de l'écriture de la mémoire.",
+        summaryProtected: "Suppression refusée : c'est un checkpoint de compaction (type 'summary'), géré automatiquement par l'extension compaction-checkpoint.",
+        deleteFailed: "Échec de la suppression de la mémoire.",
+        namespaceUnsupported: "Namespace non implémenté. Seul « public » (alias du store global) est disponible en v1.",
+        routeUnknown: "Route inconnue. Voir docs/shared-memory-api.md.",
+      },
+      agent: {
+        notConfigured: "API agent non configurée. Créez une clé API dans Paramètres → Clés API.",
+        headerMissing: "En-tête Authorization manquant ou invalide. Format attendu : Bearer <jeton>",
+        tokenInvalid: "Jeton agent invalide.",
+      },
+      settings: {
+        alreadyUpToDate: "Déjà à jour.",
+        invalidTargetVersion: "Version cible invalide.",
+        updateAckRequired: "Cette mise à jour comporte des ruptures : confirmez-les avant de continuer.",
+        dockerhubUsernameRequired: "Le nom d'utilisateur Docker Hub est requis.",
+        dockerhubTokenRequired: "Le jeton Docker Hub est requis.",
+        dockerhubLoginFailed: "Échec de la connexion à Docker Hub.",
+        originsInvalid: "Liste d'origines invalide.",
+        originsTooMany: "Trop d'origines (64 maximum).",
+        providerModelRequired: "provider et modelId sont requis.",
+        projectIdRequired: "projectId est requis.",
+        thinkingLevelRequired: "level est requis.",
+        concurrencyMaxSlotsInvalid: "maxLLMSlots doit être un entier compris entre 1 et 100000.",
+        concurrencyProviderMapInvalid: "providerMaxLLMSlots doit être un objet.",
+        concurrencyProviderKeyInvalid: "providerMaxLLMSlots : clé de fournisseur invalide.",
+        concurrencyProviderSlotsInvalid: "La limite par fournisseur doit être un entier compris entre 1 et 100000.",
+        concurrencyQueueTimeoutInvalid: "queueTimeoutMs doit être un entier compris entre 5000 et 43200000.",
+        concurrencyStreamSilenceInvalid: "streamSilenceTimeoutMs doit valoir 0 (illimité) ou un entier compris entre 30000 et 86400000.",
+        concurrencyAgentTimeoutInvalid: "agentHardTimeoutMs doit être un entier compris entre 0 et 86400000.",
+      },
+    },
+  },
+
+  // ── Panneaux (titres de fenêtres flottantes + sélecteur d'en-tête) ──
+  panels: {
+    pi: "PI",
+    terminal: "TERMINAL",
+    files: "FICHIERS",
+    skills: "SKILLS",
+    short: {
+      pi: "PI",
+      terminal: "TERM",
+      files: "FICHIERS",
+      skills: "SKILLS",
+    },
+    // Libellés LONGS des panneaux (sélecteur de slot de LayoutRenderer et
+    // onglet Disposition) — ex-PANEL_LABELS de types.ts.
+    labels: {
+      pi: "PI (Chat)",
+      terminal: "Terminal",
+      files: "Fichiers",
+      skills: "Compétences",
+    },
   },
   newChatConfirm: {
     title: "NOUVELLE CONVERSATION",
@@ -220,6 +324,8 @@ export const fr = {
     warning: "Les messages actuels seront définitivement perdus. Cette action est irréversible.",
   },
   settings: {
+    // Titre de la modale de réglages (en-tête).
+    title: "RÉGLAGES",
     tabs: {
       models: "Bibliothèque de modèles",
       analysis: "Modèles d'analyse",
@@ -231,9 +337,207 @@ export const fr = {
       shortcuts: "Raccourcis",
       apiKeys: "Clés API",
     },
+    // Bouton « Clear » des sélecteurs de modèles (onglet Modèles d'analyse).
+    clear: "Effacer",
+    // ── MCP (lecture seule, onglet Extensions) ──
+    mcp: {
+      readOnly: "lecture seule",
+      none: "Aucun serveur MCP configuré",
+      disabled: "désactivé",
+      directPrefix: "Les outils n'atteignent le modèle qu'avec",
+    },
+    // ── Onglet « Modèles d'analyse » ──
+    analysis: {
+      visionModelAria: "Modèle de vision",
+      title: "Modèles d'analyse",
+      intro:
+        "Configurez les modèles utilisés pour l'analyse de fichiers (PDF, images, audio, etc.). Si aucun modèle n'est défini, le modèle de la conversation principale sera utilisé (ou l'extraction brute pour les fichiers texte).",
+      visionModelTitle: "Modèle de vision",
+      visionModelDesc:
+        "Utilisé pour l'analyse d'images quand le modèle principal ne gère pas la vision",
+      noneUseMainModel: "— Aucun (utiliser le modèle principal) —",
+      noVisionModels:
+        "Aucun modèle capable de vision. Ajoutez un modèle compatible vision dans la Bibliothèque de modèles.",
+      visionModelsAvailable: (n: number) => `${n} modèle(s) de vision disponible(s)`,
+      audioModelTitle: "Modèle audio / transcription",
+      audioModelDesc: "Utilisé pour la transcription audio (nécessite un service compatible)",
+      notConfigured: "— Non configuré —",
+      audioWhisperNote:
+        "La transcription audio nécessite un service compatible Whisper. Bientôt disponible.",
+      commitModelTitle: "Modèle de message de commit",
+      commitModelDesc: "Utilisé pour générer les messages de commit par IA",
+      useDefaultModel: "— Utiliser le modèle par défaut —",
+      librarianModelTitle: "Modèle du libraire",
+      librarianModelDesc:
+        "Utilisé pour la synthèse de documentation dans le service libraire",
+      webclawTitle: "Configuration Webclaw",
+      webclawDesc: "Service de scraping et de recherche web pour le libraire",
+      webclawUrlLabel: "URL",
+      tavilyTitle: "Clé API Tavily",
+      tavilyDesc:
+        "API de recherche web pour le libraire (utilisée quand la recherche Webclaw est indisponible)",
+      // Bouton d'enregistrement des blocs Webclaw / Tavily.
+      save: "ENREGISTRER",
+      apiKeyLabel: "Clé API",
+      // Ligne « Get a free key at tavily.com (1000 searches/month free) » :
+      // le domaine est un lien, d'où deux fragments autour de <a>.
+      tavilyFreeKeyPrefix: "Obtenez une clé gratuite sur",
+      tavilyFreeKeySuffix: "(1000 recherches/mois offertes)",
+      howItWorks: {
+        title: "Fonctionnement de l'analyse de fichiers",
+        pdfLabel: "PDF et texte",
+        pdfDesc: "— Extrait directement, aucun modèle requis",
+        imagesLabel: "Images",
+        imagesDesc:
+          "— Envoyées au modèle principal s'il gère la vision, sinon au modèle de vision ci-dessus",
+        audioLabel: "Audio",
+        audioDesc: "— Nécessite un service de transcription (pas encore disponible)",
+        videoLabel: "Vidéo",
+        videoDesc: "— Nécessite ffmpeg + transcription (pas encore disponible)",
+      },
+    },
+    // ── Onglet « Extensions & Compétences » ──
+    extensions: {
+      reloadHint:
+        "Les extensions et les compétences sont chargées au démarrage d'une session Pi. Les modifications nécessitent un rechargement de la session.",
+      reloadSession: "Recharger la session",
+      reloading: "Rechargement…",
+      reloaded: "✓ Rechargé",
+      reloadError: "Échec du rechargement de la session",
+      subTabs: {
+        packages: "PAQUETS",
+        resources: "RESSOURCES",
+      },
+      packagePlaceholder: "paquet npm ou URL git (ex. @pi/extension-memory)",
+      installing: "Installation...",
+      add: "AJOUTER",
+      noPackages: "Aucun paquet installé pour le moment.",
+      remove: "Supprimer",
+      unknownType: "inconnu",
+      scopeProject: "projet",
+      addError: "Échec de l'ajout du paquet",
+      configPrefix: "Config :",
+      manualAddLabel: "Ajouter un chemin de ressource manuellement :",
+      manualType: {
+        extension: "Extension",
+        skill: "Compétence",
+        prompt: "Prompt",
+        theme: "Thème",
+      },
+    },
+    // ── Listes de ressources (interrupteurs Activer/Désactiver) ──
+    resources: {
+      enable: "Activer",
+      disable: "Désactiver",
+      // En-têtes de section par type de ressource (ResourceSection).
+      labels: {
+        extensions: "Extensions",
+        skills: "Compétences",
+        prompts: "Prompts",
+        themes: "Thèmes",
+      },
+      // Message « aucune ressource de ce type » : la formulation dépend du
+      // genre du nom en français d'où la table interne (EN = « No <type> … »).
+      none: (type: string) => {
+        const messages: Record<string, string> = {
+          extensions: "Aucune extension configurée",
+          skills: "Aucune compétence configurée",
+          prompts: "Aucun prompt configuré",
+          themes: "Aucun thème configuré",
+        };
+        return messages[type] || "Aucune ressource configurée";
+      },
+    },
+    // ── Onglet « Clés API » ──
+    apiKeys: {
+      namePlaceholder: "Nom de la clé (ex. Mon agent)",
+      deleteKey: "Supprimer la clé",
+      // Phrase d'introduction : le fragment de code
+      // `Authorization: Bearer <token>` n'est pas traduit (d'où deux morceaux).
+      introPrefix:
+        "Les clés API permettent à des agents externes (OpenClaw, Hermes, scripts maison) d'interagir avec Pi-Web. Utilisez le jeton dans l'en-tête",
+      introSuffix: "header.",
+      create: "+ Créer",
+      none: "Aucune clé API pour le moment. Créez-en une pour activer l'API agent.",
+      reveal: "👁 Révéler",
+      created: (date: string) => `Créée : ${date}`,
+      lastUsed: (date: string) => `Dernière utilisation : ${date}`,
+    },
+    // ── Clés API du libraire (section de l'onglet « Clés API ») ──
+    librarianKeys: {
+      namePlaceholder: "Nom de l'agent (ex. openclaw)",
+      revokeKey: "Révoquer la clé",
+      title: "Clés API du libraire",
+      description:
+        "Clés API permettant aux agents externes d'accéder au service libraire (recherche, archivage, bibliothèque). Les agents doivent envoyer X-API-Key EN PLUS de leur jeton Bearer sur les routes du libraire.",
+      newKeyCreated: "✓ Nouvelle clé créée — copiez-la maintenant (affichée une seule fois) :",
+      generate: "+ Générer",
+      noKeys: "Aucune clé API du libraire pour le moment.",
+      created: (date: string) => `Créée : ${date}`,
+    },
+    // ── Onglet « Raccourcis » ──
+    shortcuts: {
+      browserConflict: "Conflit avec raccourci navigateur",
+      intro:
+        "Liste des raccourcis clavier disponibles dans Pi-Web. Certains raccourcis peuvent entrer en conflit avec le navigateur (voir ⚠).",
+      categories: {
+        application: "Application",
+        chat: "Chat",
+        modals: "Modales",
+      },
+      desc: {
+        openSettings: "Ouvrir Settings",
+        toggleDebug: "Afficher/masquer la superposition de débogage",
+        closeModalViewer: "Fermer modale / viewer / abort",
+        toggleDisplayDetail:
+          "Déplier/Replier le détail d'affichage (blocs réflexion, sorties d'outils, sous-agents)",
+        cycleThinking: "Cycle niveau de réflexion (off→high)",
+        sendMessage: "Envoyer le message",
+        newLine: "Nouvelle ligne dans le message",
+        confirmSave: "Confirmer / sauvegarder",
+        closeModal: "Fermer la modale",
+      },
+      footer:
+        "💡 Les raccourcis sont codés en dur. Une future version permettra de les personnaliser (cf. ROADMAP.md → \"Onglet Raccourcis clavier dans Settings\").",
+    },
+    // ── Onglet « Disposition » ──
+    layout: {
+      defaultSlotOrder: "ORDRE DES EMPLACEMENTS PAR DÉFAUT",
+      intro:
+        "Configure la disposition pour 2 et 3 panneaux actifs (4+ revient à des volets égaux). Activez/désactivez les panneaux via les boutons de l'en-tête. Utilisez la liste déroulante dans l'en-tête de chaque panneau pour échanger les modules.",
+      panels2: "2 PANNEAUX",
+      panels3: "3 PANNEAUX",
+      slotOrderHint:
+        "L'ordre détermine quel panneau va dans quelle position. Échange possible à l'exécution via les listes déroulantes.",
+      resizeHint:
+        "Faites glisser les séparateurs entre panneaux pour redimensionner. Les tailles sont enregistrées par type de disposition.",
+      // Libellés des dispositions (clé = type de disposition).
+      layouts: {
+        horizontal2: "◫ Côte à côte",
+        vertical2: "⬜ Empilés",
+        horizontal3: "◫◫◫ 3 colonnes",
+        vertical3: "3 lignes",
+        top2Bottom1: "2 en haut / 1 en bas",
+        top1Bottom2: "1 en haut / 2 en bas",
+        left2Right1: "2 à gauche / 1 à droite",
+        left1Right2: "1 à gauche / 2 à droite",
+      },
+    },
     general: {
       title: "Général",
       saveError: "Échec de l'enregistrement des réglages",
+      // ── Authentification HTTP Basic de l'interface web ──
+      auth: {
+        title: "AUTHENTIFICATION DE L'INTERFACE WEB",
+        description:
+          "Définissez des identifiants pour protéger l'interface web par HTTP Basic Authentication. Laisser vide pour désactiver l'authentification.",
+        username: "Nom d'utilisateur",
+        password: "Mot de passe",
+        usernamePlaceholder: "admin",
+        // Masque de mot de passe (identique dans les deux langues).
+        passwordPlaceholder: "••••••••",
+        save: "ENREGISTRER LES IDENTIFIANTS",
+      },
       language: "Langue",
       systemDefault: "Langue du système",
       // ── Réglage renommé (LOT 1) : ex-thinkExpand → displayDetail — pilote le
@@ -275,6 +579,8 @@ export const fr = {
         activeBackend: (backend: string) => `Backend actif : ${backend}`,
         backendHint: "Sur « Service Libry », les outils librarian_search et librarian_archive ainsi que l'entretien automatique passent par le service Libry. Réversible à tout moment : revenir sur « Pi-Web (local) » suffit.",
         urlLabel: "URL du service",
+        // Exemple d'URL (identique dans les deux langues).
+        urlPlaceholder: "http://libry:3007",
         apiKeyLabel: "Clé API",
         apiKeyHint: "Laisser vide pour conserver la clé actuelle.",
         envManaged: "Géré par l'environnement",
@@ -289,6 +595,8 @@ export const fr = {
         description: "Origines autorisées à accéder à l'API et au WebSocket (en complément des jetons d'agent et des connexions locales). Laisser vide pour n'utiliser que les variables d'environnement. Les changements prennent effet immédiatement, sans redémarrage.",
         add: "Ajouter une origine",
         remove: "Supprimer",
+        // Exemple d'URL (identique dans les deux langues).
+        placeholder: "https://pi.example.com",
         save: "ENREGISTRER",
         saving: "ENREGISTREMENT…",
         saved: "✓ ENREGISTRÉ",
@@ -308,7 +616,10 @@ export const fr = {
     dockerhub: {
       title: "Docker Hub",
       username: "Nom d'utilisateur",
+      usernamePlaceholder: "nom d'utilisateur",
       token: "Access Token",
+      // Préfixe de token (identique dans les deux langues).
+      tokenPlaceholder: "dckr_pat_••••••••",
       tokenHint: "Authentifie les docker pull / compose pull exécutés dans le container — évite l'erreur « toomanyrequests » (rate limit des pulls anonymes). Créez un Access Token sur :",
       connect: "CONNECTER",
       connectedAs: (u: string) => `✓ Connecté en tant que ${u}`,
@@ -398,6 +709,11 @@ export const fr = {
     download: "Télécharger",
     loading: "Chargement...",
     saved: "Enregistré",
+    // Boutons de copie des clés API (onglet Clés API).
+    copied: "✓ Copié",
+    copy: "📋 Copier",
+    // Repli quand le serveur renvoie une erreur sans message.
+    requestFailed: "Échec",
     confirm: "Confirmer",
     none: "Aucun",
     on: "ACTIF",
@@ -406,6 +722,10 @@ export const fr = {
     zoomOut: "Zoom arrière",
     dialog: "Dialogue",
     close: "Fermer",
+    // Fenêtre flottante : réintégrer la fenêtre dans l'interface.
+    dock: "Réintégrer",
+    openInNewWindow: "Ouvrir dans une nouvelle fenêtre",
+    detach: "Détacher",
   },
 
   // ── Sélecteur de thème (ThemePicker) ──
@@ -483,6 +803,46 @@ export const fr = {
       xhigh: "très élevée",
       max: "maximale",
     },
+    // ── Classifieur de triage optionnel (chat ou System One) ──
+    // Le paragraphe explicatif de System One contient du balisage
+    // (<strong>, <code>clef</code>) : il est découpé en fragments assemblés
+    // par le composant autour des balises — même découpage en EN.
+    classifier: {
+      typeAria: "Type de classifieur de triage",
+      optionChat: "Chat — le modèle répond un JSON de triage",
+      optionSystemOne: "System One — décision native (choix + probabilité)",
+      noneLabel: "— Aucun (triage heuristique) —",
+      systemOneModelLabel: "Modèle de décision (System One)",
+      systemOneHint1: "Modèle de",
+      systemOneHint2: "décision",
+      systemOneHint3: "(par ex.",
+      systemOneHint4:
+        "chez Ollama Cloud, en direct ou via Switchy). Il ne rédige aucun texte : il rend une catégorie, une probabilité de risque et une confiance en une seule passe. Laisse « aucun » pour garder le tri heuristique.",
+      systemOneThreshold: "Seuil de confiance (System One)",
+      systemOneThresholdHint:
+        "Plus bas = plus de décisions prises par le modèle. Un choix à 4 options a une confiance naturellement basse ; le seuil de risque protège indépendamment.",
+      chatModelLabel: "Modèle du classifieur chat",
+      // Libellé du sélecteur de type (préfixé par 🔎 dans le composant).
+      typeLabel: "Classifieur de triage (optionnel)",
+      // En-tête du champ de modèle System One (préfixée par 🧩).
+      systemOneModelTitle: "Modèle de décision (System One)",
+      // Aide sous le sélecteur de modèle chat.
+      chatHint:
+        "Modèle cheap optionnel pour le triage. Laisse « aucun » pour utiliser le tri heuristique par signaux (toujours utilisé en repli si le classifieur échoue).",
+    },
+    // ── Seuils (curseurs) de la modale de routage ──
+    thresholds: {
+      reviewRiskTitle: "Seuil de risque (review)",
+      reviewRiskHint: "Au-delà de ce score de risque, la tâche est forcée en relecture.",
+      minConfidenceTitle: "Confiance minimale",
+      minConfidenceHint:
+        "Confiance minimale pour accepter une décision de triage (sinon repli standard).",
+      // Bornes des curseurs (valeurs 0 % / 100 %).
+      never: "0% (jamais)",
+      always: "100% (toujours)",
+      permissive: "0% (permissif)",
+      strict: "100% (strict)",
+    },
     // ── « Appliquer ce routage à d'autres projets » ──
     // Action LARGE qui ÉCRASE des configurations : libellé explicite, portée
     // choisie, prévisualisation chiffrée et confirmation obligatoire.
@@ -497,6 +857,8 @@ export const fr = {
       scopeLinked: "Le projet courant et ses sous-projets liés",
       scopeSelected: "Seulement les projets cochés ci-dessous",
       previewLoading: "Calcul des projets concernés…",
+      // Marqueur du projet source (celui dont le routage est copié).
+      currentBadge: "courant",
       targetsTitle: (n: number) => `${n} projet(s) vont recevoir ces réglages :`,
       unchangedCount: (n: number) => `${n} projet(s) resteront inchangés.`,
       skippedLine: (name: string) => `${name} — non modifié`,
@@ -588,10 +950,8 @@ export const fr = {
     streaming: "Diffusion en cours",
     streamingStalled: "Diffusion bloquée",
     sessionActive: "Session active",
-    // update/updateBadge : conservés (bouton cbm + fallback du badge pi-agent).
-    update: "Mettre à jour",
+    // updateBadge : fallback du badge de version pi-agent (bouton cbm : cf. updateNow).
     updateBadge: "nouveau !",
-    updateCbm: "Mettre à jour codebase-memory-mcp",
     // Mise à jour à chaud du SDK pi-agent (modale UpdateAgentModal).
     updateConfirmTitle: "Mettre à jour pi-agent ?",
     updateConfirmBody: (latest: string, current: string) =>
@@ -631,6 +991,29 @@ export const fr = {
     loadListFailed: "Impossible de charger les designs",
     loadFailed: "Échec du chargement du design",
     saveFailed: "Échec de l'enregistrement",
+    // Barre d'outils de l'éditeur de design
+    toolbar: {
+      back: "← Retour",
+      backTitle: "Retour à la liste des designs",
+      undo: "Annuler",
+      redo: "Rétablir",
+      save: "Enregistrer",
+      preview: "Aperçu",
+      sendToChat: "Envoyer le design au chat",
+      export: "Exporter",
+      exportTitle: "Exporter HTML/CSS",
+    },
+    // Modale d'export HTML/CSS
+    exportModal: {
+      title: "EXPORT DESIGN",
+      copiedHtml: "HTML copié !",
+      copiedCss: "CSS copié !",
+      copyFailed: "Échec de la copie",
+      copyHtml: "Copier HTML",
+      copyCss: "Copier CSS",
+      downloadHtml: "Télécharger .html",
+      documentTitle: "Design exporté",
+    },
   },
 
   // ── Welcome View ──
@@ -663,10 +1046,26 @@ export const fr = {
   modelSwitch: {
     code: "Modèle par défaut",
     harness: "ROUTING",
-    alwaysOn: "(toujours actif)",
-    switchTo: (mode: string) => `Passer à ${mode}`,
-    enable: (mode: string) => `Activer ${mode}`,
-    disable: (mode: string) => `Désactiver ${mode}`,
+    // Infobulles des pictogrammes de capacités (liste des modèles).
+    visionTitle: "Vision",
+    reasoningTitle: "Raisonnement",
+    contextWindowTitle: "Fenêtre de contexte",
+    // Avertissement « contexte trop grand » : la phrase contient un <strong>,
+    // d'où trois fragments assemblés par le composant (même découpage en EN).
+    compactTooLarge1: "Ce modèle a une",
+    compactTooLarge2: "fenêtre de contexte plus petite",
+    compactTooLarge3: "que la taille de votre conversation actuelle.",
+    // Modale de confirmation de compaction (« CONTEXT TOO LARGE »).
+    compactTitle: "CONTEXTE TROP GRAND",
+    currentContext: "Contexte actuel :",
+    newWindow: "Fenêtre du nouveau modèle :",
+    compactAdvice:
+      "Vous pouvez d'abord compacter la conversation pour qu'elle tienne dans la fenêtre plus petite, en préservant les informations clés.",
+    compactAndSwitch: "COMPACTER ET CHANGER",
+    // Erreur levée si aucun projet n'est actif au moment d'enregistrer le routage.
+    noActiveProject: "Aucun projet actif",
+    // État vide du menu déroulant (liste des modèles).
+    noModels: "Aucun modèle configuré",
     thinkingByModel: "Niveau de réflexion par défaut pour ce modèle",
     thinkingDefault: "— Défaut —",
     // ── Contrôle unique de la barre du haut : interrupteur ROUTING + sélecteur ──
@@ -840,6 +1239,10 @@ export const fr = {
     linkedSelectedCount: (n: number) => `${n} projet(s) sélectionné(s) — minimum 2`,
     linkedNoCandidates: "Aucun projet local disponible à lier (créez d'abord les sous-projets).",
     namePlaceholder: "(nom)",
+    inputNamePlaceholder: "mon-super-projet",
+    sshUserPlaceholder: "root",
+    gitRemotePlaceholder: "https://github.com/user/repo.git",
+    gitBranchPlaceholder: "main",
     sshConfiguration: "CONFIGURATION SSH",
     host: "Hôte",
     port: "Port",
@@ -864,6 +1267,26 @@ export const fr = {
     errGitRemoteRequired: "L'URL du dépôt git est requise",
     createFailed: "Échec de la création du projet",
     conflictWarning: (dir: string) => `Le répertoire "${dir}" n'est pas vide. Cloner un dépôt ici peut causer des conflits.`,
+  },
+
+  // ── Delete Project ──
+  deleteProject: {
+    title: "SUPPRIMER LE PROJET",
+    localProject: "📁 Projet local",
+    remoteProject: "🌐 Projet distant",
+    project: "📁 Projet",
+    intro: "Cette action retire le projet de Pi-Web.",
+    chooseCarefully: "Choisissez avec soin :",
+    chooseCarefullyRest: "vous pouvez conserver les fichiers ou les supprimer définitivement.",
+    remoteNotAffected: "Le contenu distant ne sera PAS affecté",
+    remoteNotAffectedRest: "(les dépôts GitHub, serveurs SSH et partages SMB restent intacts).",
+    cancel: "ANNULER",
+    deleteKeepFiles: "Supprimer le projet",
+    keepFilesSuffix: "— conserver les fichiers",
+    deleteWithFiles: "Supprimer le projet + fichiers",
+    permanentSuffix: "— définitif",
+    remoteSafetyNote:
+      "💡 Le contenu distant est toujours préservé. Seule la configuration locale du projet est supprimée.",
   },
 
   // ── Commit & Push ──
@@ -902,6 +1325,14 @@ export const fr = {
     deletedCount: (n: number) => `${n} supprimé(s)`,
     aiGenerated: "✓ IA générée",
     aiGenerate: "Générer avec l'IA",
+    aiFallback: "L'IA n'a pas pu générer de message. Utilisation du message par défaut.",
+    subjectRequired: "Le sujet est requis",
+    // Résultat par dépôt (projet lié) + génération IA
+    linkedResultCount: (count: number, ahead: number) =>
+      `${count} changement(s) · ${ahead} en avance`,
+    noModel: "Aucun modèle configuré — ajoutez-en un dans la bibliothèque de modèles",
+    generatingWith: (provider: string, modelId: string) =>
+      `Génération du message de commit avec ${provider}/${modelId}...`,
     cancel: "ANNULER",
   },
 
@@ -942,6 +1373,7 @@ export const fr = {
     fetchReasonOther: "échec de la vérification",
     fetchFailed: (reason: string) => `Non vérifié — ${reason}`,
     pushTitle: "Indexer tout → commit → push",
+    pullTitle: "Récupérer les modifications distantes (git pull)",
     ahead: (n: number) => `${n} en avance`,
     behind: (n: number) => `${n} en retard`,
     modified: (n: number) => `${n} modifié${n > 1 ? "s" : ""}`,
@@ -986,6 +1418,63 @@ export const fr = {
     credentialsSaved: "Identifiants enregistrés — clique sur POUSSER pour réessayer",
     authLimitReached: (max: number) =>
       `identifiants demandés ${max} fois sans succès : lis le message ci-dessus (jeton invalide, dépôt en SSH, réseau) avant de réessayer`,
+    // Modale « GIT AUTHENTICATION REQUIRED »
+    auth: {
+      title: "AUTHENTIFICATION GIT REQUISE",
+      intro:
+        "Le dépôt distant exige une authentification. Saisissez vos identifiants pour activer les opérations push/pull.",
+      usernameRequired: "Le nom d'utilisateur et le jeton sont requis",
+      saveFailed: "Échec de l'enregistrement des identifiants",
+      githubHint1: "GitHub exige un",
+      githubPat: "jeton d'accès personnel (PAT)",
+      githubHint2: "au lieu de votre mot de passe. Créez-en un sur",
+      githubHint3: "(sélectionnez la portée",
+      githubScopeRepo: "repo",
+      githubHint4: ").",
+      gitlabHint1: "GitLab exige un",
+      gitlabToken: "jeton d'accès",
+      gitlabHint2: "au lieu de votre mot de passe. Créez-en un sur",
+      gitlabHint3: "(sélectionnez la portée",
+      gitlabScope: "write_repository",
+      gitlabHint4: ").",
+      otherHint1: "La plupart des hébergeurs git exigent un",
+      otherToken: "jeton",
+      otherHint2: "au lieu du mot de passe de votre compte pour l'authentification HTTPS.",
+      credsHint1:
+        "Les identifiants sont enregistrés chiffrés (AES-256-GCM) dans le volume de données de Pi-Web (",
+      credsFile: ".data/credentials.enc",
+      credsHint2:
+        ") — jamais dans le dépôt, jamais dans l'URL distante. Utilisez « Oublier les identifiants » dans le panneau Git pour les supprimer.",
+      sshRemote1: "Ce dépôt utilise un distant",
+      sshRemoteSsh: "SSH",
+      sshRemote2: "(",
+      sshRemote3: ").",
+      sshTokenHint:
+        "Un jeton ne peut être utilisé qu'en HTTPS. Basculez d'abord le distant, puis enregistrez votre jeton :",
+      usernameLabel: "NOM D'UTILISATEUR",
+      passwordLabel: "MOT DE PASSE / JETON",
+      placeholderGithubUser: "votre-nom-github",
+      placeholderGitlabUser: "votre-nom-gitlab",
+      placeholderUser: "nom d'utilisateur",
+      placeholderToken: "jeton ou mot de passe",
+      patHint1: "Utilisez un PAT avec la portée",
+      patScopeRepo: "repo",
+      patHint2: "— classique ou fine-grained.",
+      cancel: "ANNULER",
+      save: "ENREGISTRER",
+      saving: "ENREGISTREMENT...",
+    },
+    // Modale « GIT IDENTITY REQUIRED »
+    identity: {
+      title: "IDENTITÉ GIT REQUISE",
+      intro:
+        "Git a besoin de votre nom et de votre email pour créer des commits. Ils seront enregistrés dans la configuration du dépôt.",
+      nameEmailRequired: "Le nom et l'email sont requis",
+      saveFailed: "Échec de l'enregistrement de l'identité",
+      nameLabel: "NOM",
+      emailLabel: "EMAIL",
+      save: "ENREGISTRER ET RÉESSAYER",
+    },
   },
 
   // ── Panneau SKILLS (liste + éditeur de SKILL.md) ──
@@ -1032,8 +1521,51 @@ export const fr = {
   },
 
   // ── Terminal ──
+  terminal: {
+    selectProject: "Sélectionnez un projet pour ouvrir un terminal...",
+    processExited: (code: number) => `[Le processus s'est terminé avec le code ${code}]`,
+    autoRestarting: "[Redémarrage automatique du terminal...]",
+  },
 
   // ── File Explorer ──
+  files: {
+    title: "FICHIERS",
+    explorer: {
+      selectProject: "Sélectionnez un projet pour parcourir les fichiers...",
+      selectFile: "Sélectionnez un fichier pour l'aperçu",
+      referenceInPrompt: "Référencer ce fichier dans le prochain prompt",
+      refLabel: "Réf",
+      selectAll: "Tout sélectionner",
+      upload: "Téléverser des fichiers",
+      downloadSelected: "Télécharger la sélection",
+      downloadFile: "Télécharger le fichier",
+      refresh: "Actualiser",
+      selectedCount: (n: number) => `${n} sélectionné${n > 1 ? "s" : ""}`,
+      clear: "EFFACER",
+      resize: "Redimensionner",
+      edit: "MODIFIER",
+      editTitle: "Modifier le fichier",
+      save: "ENREGISTRER",
+      saving: "ENREGISTREMENT...",
+      saveTitle: "Enregistrer les modifications",
+      cancel: "ANNULER",
+      cancelTitle: "Annuler l'édition",
+      browseFailed: "Échec du parcours du répertoire",
+      loadFileFailed: "Échec du chargement du fichier",
+      saveFailed: "Échec de l'enregistrement",
+      uploadFailed: "Échec du téléversement",
+    },
+    browser: {
+      refresh: "Actualiser",
+      empty: "Répertoire vide",
+      folderNamePlaceholder: "nom du dossier...",
+      newFolder: "Nouveau dossier",
+      selected: "Sélectionné",
+      navigateToPick: "Naviguer pour choisir",
+      browseFailed: "Échec du parcours du répertoire",
+      createFolderFailed: "Échec de la création du dossier",
+    },
+  },
 
   // ── Mémoire (Lot M3) ──
   memory: {

@@ -106,7 +106,10 @@ router.post("/models", async (req: Request, res: Response) => {
               thinkingLevel, isDefault, reasoningOverride, reasoningLevels, reasoningDefault } = req.body;
 
       if (!providerId || !modelId) {
-        return res.status(400).json({ error: "providerId and modelId required" });
+        return res.status(400).json({
+          error: "providerId and modelId required",
+          code: "MODEL_LIBRARY_MODEL_FIELDS_REQUIRED",
+        });
       }
 
       const library = addModel({
@@ -331,7 +334,10 @@ router.put("/projects/:projectId/mode", async (req: Request, res: Response) => {
     const { mode, modelId, enabled, config, routing, compactToFit } = req.body;
 
     if ((enabled !== undefined || config !== undefined || routing !== undefined) && mode !== "harness") {
-      return res.status(400).json({ error: "mode requis pour enabled/config/routing" });
+      return res.status(400).json({
+        error: "mode is required for enabled/config/routing",
+        code: "MODEL_LIBRARY_MODE_REQUIRED",
+      });
     }
     if (mode) validateMode(mode);
 
@@ -346,7 +352,8 @@ router.put("/projects/:projectId/mode", async (req: Request, res: Response) => {
     if (modelId !== undefined && modelId !== null) {
       if (typeof modelId !== "string" || !getModel(library, modelId)) {
         return res.status(400).json({
-          error: `Modèle inconnu dans la bibliothèque : ${String(modelId)}`,
+          error: `Unknown model in library: ${String(modelId)}`,
+          code: "MODEL_LIBRARY_MODEL_UNKNOWN",
         });
       }
     }
@@ -439,12 +446,18 @@ router.post("/routing/apply", (req: Request, res: Response) => {
   try {
     const { sourceProjectId, scope, selectedProjectIds, routing, dryRun } = req.body || {};
     if (typeof sourceProjectId !== "string" || !sourceProjectId) {
-      return res.status(400).json({ error: "sourceProjectId is required" });
+      return res.status(400).json({
+        error: "sourceProjectId is required",
+        code: "MODEL_LIBRARY_SOURCE_PROJECT_REQUIRED",
+      });
     }
     // La config est normalisée/bornée par applyRoutingToLibrary ; on refuse
     // seulement un corps manifestement vide (rien à recopier).
     if (!routing || typeof routing !== "object") {
-      return res.status(400).json({ error: "routing is required" });
+      return res.status(400).json({
+        error: "routing is required",
+        code: "MODEL_LIBRARY_ROUTING_REQUIRED",
+      });
     }
 
     const projects = getAllProjects();
@@ -466,7 +479,8 @@ router.post("/routing/apply", (req: Request, res: Response) => {
     // Garde-fou : ne JAMAIS écrire sur une portée vide sans le dire.
     if (plan.targets.length === 0) {
       return res.status(400).json({
-        error: "Aucun projet cible pour cette portée",
+        error: "No target project for this scope",
+        code: "MODEL_LIBRARY_NO_TARGET_PROJECT",
         ...plan,
         applied: [],
       });
@@ -490,7 +504,10 @@ router.post("/routing/apply", (req: Request, res: Response) => {
       library: updatedLibrary,
     });
   } catch (e: any) {
-    res.status(400).json({ error: e.message || "Échec de l'application du routage" });
+    res.status(400).json({
+      error: e.message || "Failed to apply routing",
+      code: e.message ? undefined : "MODEL_LIBRARY_ROUTING_APPLY_FAILED",
+    });
   }
 });
 

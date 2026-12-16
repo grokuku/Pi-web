@@ -7,6 +7,7 @@ import { MemorySettingsTab } from "./MemorySettingsTab";
 import type { ModelLibrary, RegisteredModel, ProviderConfig } from "../../types";
 import { resolveModelCapability } from "../../types";
 import { useTranslation } from "../../i18n";
+import { resolveServerError } from "../../i18n/error-codes";
 import { addModels, updateModel, removeModel, setDefaultModel, apiErrorLabels } from "../../utils/model-library-api";
 import { toast } from "../../utils/holaf-toast";
 import { MAX_PROVIDER_LIMIT } from "../../utils/concurrency";
@@ -71,6 +72,7 @@ type TabId = "models" | "extensions" | "analysis" | "general" | "memory" | "secu
 // le SDK au `session_start`). Aucune édition ici — c'est un fichier du SDK, et
 // un serveur en échec de connexion est signalé dans les logs du backend.
 function McpSection({ summary }: { summary?: McpConfigSummary }) {
+  const { t } = useTranslation();
   const servers = summary?.servers ?? [];
   const errors = summary?.errors ?? [];
   return (
@@ -78,12 +80,12 @@ function McpSection({ summary }: { summary?: McpConfigSummary }) {
       <div className="flex items-center gap-1.5 mb-1.5">
         <HolafIcon name="link" size={12} className="text-hacker-accent" />
         <span className="text-xs text-hacker-text-bright font-bold tracking-wider">MCP</span>
-        <span className="text-[10px] text-hacker-text-dim">({servers.length}) read-only</span>
+        <span className="text-[10px] text-hacker-text-dim">({servers.length}) {t('settings.mcp.readOnly')}</span>
       </div>
 
       {servers.length === 0 && errors.length === 0 ? (
         <div className="text-[10px] text-hacker-text-dim pl-4 py-1">
-          No MCP server configured (<code>~/.pi/agent/mcp.json</code>)
+          {t('settings.mcp.none')} (<code>~/.pi/agent/mcp.json</code>)
         </div>
       ) : (
         <div className="space-y-1 pl-1">
@@ -94,7 +96,7 @@ function McpSection({ summary }: { summary?: McpConfigSummary }) {
                 <div className="text-xs text-hacker-text-bright truncate font-mono">{server.name}</div>
                 <div className="text-[10px] text-hacker-text-dim truncate">
                   <span className="uppercase">{server.transport}</span>
-                  {!server.enabled && <span className="text-hacker-warn"> disabled</span>}
+                  {!server.enabled && <span className="text-hacker-warn"> {t('settings.mcp.disabled')}</span>}
                   {server.description ? ` — ${server.description}` : ""}
                 </div>
               </div>
@@ -104,7 +106,7 @@ function McpSection({ summary }: { summary?: McpConfigSummary }) {
             <div key={err} className="text-[10px] text-hacker-error font-mono break-all">{err}</div>
           ))}
           <div className="text-[10px] text-hacker-text-dim">
-            Tools reach the model only with <code className="text-hacker-accent">"exposure": "direct"</code>
+            {t('settings.mcp.directPrefix')} <code className="text-hacker-accent">"exposure": "direct"</code>
           </div>
         </div>
       )}
@@ -243,7 +245,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
       });
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Failed to add package");
+        throw new Error(data.error || t('settings.extensions.addError'));
       }
       const data = await res.json();
       setPkgList(data.packages || []);
@@ -324,7 +326,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
       } else {
         const data = await res.json();
         setReloadStatus(null);
-        setExtError(data.error || "Failed to reload session");
+        setExtError(data.error || t('settings.extensions.reloadError'));
       }
     } catch (e: any) {
       setReloadStatus(null);
@@ -488,7 +490,8 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         // Validation serveur refusée (ex. valeur hors 1..20) → toast erreur.
-        toast(data?.error || t("settings.general.concurrency.saveError"), "error");
+        // Validation serveur : `code` traduit si connu, sinon texte brut.
+        toast(resolveServerError(t, data, t("settings.general.concurrency.saveError")), "error");
         return;
       }
       setConcurrencyStats(data.stats);
@@ -549,7 +552,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
         {/* Header */}
         <div className="flex items-center justify-between px-3 py-2 border-b border-hacker-border shrink-0">
           <div className="flex items-center gap-2">
-            <span className="text-hacker-accent text-sm font-bold tracking-wider"><PiLogo className="w-4 h-4 inline" /> SETTINGS</span>
+            <span className="text-hacker-accent text-sm font-bold tracking-wider"><PiLogo className="w-4 h-4 inline" /> {t('settings.title')}</span>
           </div>
           <div className="flex items-center gap-2">
             <button onClick={onClose} className="text-hacker-text-dim hover:text-hacker-error">
@@ -602,7 +605,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                         ? "border-hacker-accent text-hacker-accent"
                         : "border-transparent text-hacker-text-dim hover:text-hacker-text"
                     }`}>
-                    {st === "providers" ? "🏢 PROVIDERS" : "🤖 MODELS"}
+                    {st === "providers" ? <>🏢 {t('modelLibrary.providers')}</> : <>🤖 {t('modelLibrary.models')}</>}
                   </button>
                 ))}
               </div>
@@ -635,10 +638,9 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
           {/* Analysis Models Tab */}
           {tab === "analysis" && library && (
             <div className="p-3 space-y-4">
-              <div className="text-hacker-accent text-sm font-bold mb-2">🔬 Analysis Models</div>
+              <div className="text-hacker-accent text-sm font-bold mb-2">🔬 {t('settings.analysis.title')}</div>
               <div className="text-xs text-hacker-text-dim mb-4">
-                Configure models used for file analysis (PDFs, images, audio, etc.). 
-                If a model is not set, the main conversation model will be used (or raw extraction for text-based files).
+                {t('settings.analysis.intro')}
               </div>
 
               {/* Vision Model */}
@@ -646,10 +648,10 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <div className="text-xs font-bold text-hacker-text-bright flex items-center gap-1.5">
-                      <span>🖼️</span> Vision Model
+                      <span>🖼️</span> {t('settings.analysis.visionModelTitle')}
                     </div>
                     <div className="text-[10px] text-hacker-text-dim mt-0.5">
-                      Used for image analysis when the main model doesn{"'"}t support vision
+                      {t('settings.analysis.visionModelDesc')}
                     </div>
                   </div>
                   {library.visionModelId && (
@@ -662,12 +664,12 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                       }}
                       className="text-[10px] text-hacker-text-dim hover:text-hacker-error"
                     >
-                      Clear
+                      {t('settings.clear')}
                     </button>
                   )}
                 </div>
                 <select
-                  aria-label="Vision model"
+                  aria-label={t('settings.analysis.visionModelAria')}
                   value={library.visionModelId || ""}
                   onChange={async (e) => {
                     const id = e.target.value;
@@ -675,12 +677,12 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     try {
                       const res = await fetch(`/api/model-library/vision-model/${encodeURIComponent(id)}`, { method: "PUT" });
                       if (res.ok) setLibrary(await res.json());
-                      else { const d = await res.json().catch(() => ({})); setError(d.error || "Failed"); }
+                      else { const d = await res.json().catch(() => ({})); setError(d.error || t('common.requestFailed')); }
                     } catch (e: any) { setError(e.message); }
                   }}
                   className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
                 >
-                  <option value="">— None (use main model) —</option>
+                  <option value="">{t('settings.analysis.noneUseMainModel')}</option>
                   {(library.models || [])
                     // Capacité RÉSOLUE (override manuel > détection autoritaire du
                     // provider > heuristique de nom) : un modèle dont la vision est
@@ -696,8 +698,8 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 </select>
                 <div className="text-[10px] text-hacker-text-dim mt-1">
                   {visionCapableCount === 0
-                    ? "No vision-capable models found. Add a model with vision support in Model Library."
-                    : `${visionCapableCount} vision model(s) available`}
+                    ? t('settings.analysis.noVisionModels')
+                    : t('settings.analysis.visionModelsAvailable', visionCapableCount)}
                 </div>
               </div>
 
@@ -706,10 +708,10 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <div className="text-xs font-bold text-hacker-text-bright flex items-center gap-1.5">
-                      <span>🎵</span> Audio / Transcription Model
+                      <span>🎵</span> {t('settings.analysis.audioModelTitle')}
                     </div>
                     <div className="text-[10px] text-hacker-text-dim mt-0.5">
-                      Used for audio transcription (requires compatible service)
+                      {t('settings.analysis.audioModelDesc')}
                     </div>
                   </div>
                   {library.audioModelId && (
@@ -722,7 +724,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                       }}
                       className="text-[10px] text-hacker-text-dim hover:text-hacker-error"
                     >
-                      Clear
+                      {t('settings.clear')}
                     </button>
                   )}
                 </div>
@@ -734,12 +736,12 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     try {
                       const res = await fetch(`/api/model-library/audio-model/${encodeURIComponent(id)}`, { method: "PUT" });
                       if (res.ok) setLibrary(await res.json());
-                      else { const d = await res.json().catch(() => ({})); setError(d.error || "Failed"); }
+                      else { const d = await res.json().catch(() => ({})); setError(d.error || t('common.requestFailed')); }
                     } catch (e: any) { setError(e.message); }
                   }}
                   className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
                 >
-                  <option value="">— Not configured —</option>
+                  <option value="">{t('settings.analysis.notConfigured')}</option>
                   {(library.models || [])
                     .map(m => (
                       <option key={m.id} value={m.id}>
@@ -748,7 +750,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     ))}
                 </select>
                 <div className="text-[10px] text-hacker-text-dim mt-1">
-                  Audio transcription requires a Whisper-compatible service. Coming soon.
+                  {t('settings.analysis.audioWhisperNote')}
                 </div>
               </div>
 
@@ -757,10 +759,10 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <div className="text-xs font-bold text-hacker-text-bright flex items-center gap-1.5">
-                      <span>📝</span> Commit Message Model
+                      <span>📝</span> {t('settings.analysis.commitModelTitle')}
                     </div>
                     <div className="text-[10px] text-hacker-text-dim mt-0.5">
-                      Used for generating AI commit messages
+                      {t('settings.analysis.commitModelDesc')}
                     </div>
                   </div>
                   {library.commitModelId && (
@@ -773,7 +775,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                       }}
                       className="text-[10px] text-hacker-text-dim hover:text-hacker-error"
                     >
-                      Clear
+                      {t('settings.clear')}
                     </button>
                   )}
                 </div>
@@ -785,12 +787,12 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     try {
                       const res = await fetch(`/api/model-library/commit-model/${encodeURIComponent(id)}`, { method: "PUT" });
                       if (res.ok) setLibrary(await res.json());
-                      else { const d = await res.json().catch(() => ({})); setError(d.error || "Failed"); }
+                      else { const d = await res.json().catch(() => ({})); setError(d.error || t('common.requestFailed')); }
                     } catch (e: any) { setError(e.message); }
                   }}
                   className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
                 >
-                  <option value="">— Use default model —</option>
+                  <option value="">{t('settings.analysis.useDefaultModel')}</option>
                   {(library.models || [])
                     .map(m => (
                       <option key={m.id} value={m.id}>
@@ -805,10 +807,10 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <div className="text-xs font-bold text-hacker-text-bright flex items-center gap-1.5">
-                      <span>📚</span> Librarian Model
+                      <span>📚</span> {t('settings.analysis.librarianModelTitle')}
                     </div>
                     <div className="text-[10px] text-hacker-text-dim mt-0.5">
-                      Used for documentation synthesis in the librarian service
+                      {t('settings.analysis.librarianModelDesc')}
                     </div>
                   </div>
                   {library.librarianModelId && (
@@ -821,7 +823,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                       }}
                       className="text-[10px] text-hacker-text-dim hover:text-hacker-error"
                     >
-                      Clear
+                      {t('settings.clear')}
                     </button>
                   )}
                 </div>
@@ -833,12 +835,12 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     try {
                       const res = await fetch(`/api/model-library/librarian-model/${encodeURIComponent(id)}`, { method: "PUT" });
                       if (res.ok) setLibrary(await res.json());
-                      else { const d = await res.json().catch(() => ({})); setError(d.error || "Failed"); }
+                      else { const d = await res.json().catch(() => ({})); setError(d.error || t('common.requestFailed')); }
                     } catch (e: any) { setError(e.message); }
                   }}
                   className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
                 >
-                  <option value="">— Use default model —</option>
+                  <option value="">{t('settings.analysis.useDefaultModel')}</option>
                   {(library.models || [])
                     .map(m => (
                       <option key={m.id} value={m.id}>
@@ -850,12 +852,12 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
 
               {/* How it works */}
               <div className="border border-hacker-accent/20 bg-hacker-accent/5 rounded p-3">
-                <div className="text-xs text-hacker-text-bright font-bold mb-2">How file analysis works</div>
+                <div className="text-xs text-hacker-text-bright font-bold mb-2">{t('settings.analysis.howItWorks.title')}</div>
                 <div className="text-[11px] text-hacker-text-dim space-y-1.5">
-                  <div><span className="text-green-400">PDFs & Text</span> — Extracted directly, no model needed</div>
-                  <div><span className="text-green-400">Images</span> — Sent to the main model if it supports vision, otherwise sent to the Vision Model above</div>
-                  <div><span className="text-yellow-400">Audio</span> — Requires a transcription service (not yet available)</div>
-                  <div><span className="text-yellow-400">Video</span> — Requires ffmpeg + transcription (not yet available)</div>
+                  <div><span className="text-green-400">{t('settings.analysis.howItWorks.pdfLabel')}</span> {t('settings.analysis.howItWorks.pdfDesc')}</div>
+                  <div><span className="text-green-400">{t('settings.analysis.howItWorks.imagesLabel')}</span> {t('settings.analysis.howItWorks.imagesDesc')}</div>
+                  <div><span className="text-yellow-400">{t('settings.analysis.howItWorks.audioLabel')}</span> {t('settings.analysis.howItWorks.audioDesc')}</div>
+                  <div><span className="text-yellow-400">{t('settings.analysis.howItWorks.videoLabel')}</span> {t('settings.analysis.howItWorks.videoDesc')}</div>
                 </div>
               </div>
 
@@ -864,16 +866,16 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <div className="text-xs font-bold text-hacker-text-bright flex items-center gap-1.5">
-                      <span>🕸️</span> Webclaw Configuration
+                      <span>🕸️</span> {t('settings.analysis.webclawTitle')}
                     </div>
                     <div className="text-[10px] text-hacker-text-dim mt-0.5">
-                      Web scraping & search service for the librarian
+                      {t('settings.analysis.webclawDesc')}
                     </div>
                   </div>
                 </div>
                 <div className="space-y-2">
                   <div>
-                    <label className="text-hacker-text-dim text-xs block mb-1">URL</label>
+                    <label className="text-hacker-text-dim text-xs block mb-1">{t('settings.analysis.webclawUrlLabel')}</label>
                     <input
                       type="text"
                       value={webclawUrl}
@@ -883,7 +885,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     />
                   </div>
                   <div>
-                    <label className="text-hacker-text-dim text-xs block mb-1">API Key</label>
+                    <label className="text-hacker-text-dim text-xs block mb-1">{t('settings.analysis.apiKeyLabel')}</label>
                     <input
                       type="password"
                       value={webclawApiKey}
@@ -896,7 +898,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     onClick={saveWebclawConfig}
                     className="btn-hacker text-xs px-4 py-1.5"
                   >
-                    SAVE
+                    {t('settings.analysis.save')}
                   </button>
                 </div>
               </div>
@@ -906,16 +908,16 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 <div className="flex items-center justify-between mb-2">
                   <div>
                     <div className="text-xs font-bold text-hacker-text-bright flex items-center gap-1.5">
-                      <span>🔍</span> Tavily API Key
+                      <span>🔍</span> {t('settings.analysis.tavilyTitle')}
                     </div>
                     <div className="text-[10px] text-hacker-text-dim mt-0.5">
-                      Web search API for the librarian (used when Webclaw search is unavailable)
+                      {t('settings.analysis.tavilyDesc')}
                     </div>
                   </div>
                 </div>
                 <div className="space-y-2">
                   <div>
-                    <label className="text-hacker-text-dim text-xs block mb-1">API Key</label>
+                    <label className="text-hacker-text-dim text-xs block mb-1">{t('settings.analysis.apiKeyLabel')}</label>
                     <input
                       type="password"
                       value={tavilyApiKey}
@@ -926,13 +928,13 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                   </div>
                   <div className="flex items-center justify-between">
                     <div className="text-[10px] text-hacker-text-dim">
-                      Get a free key at <a href="https://tavily.com" target="_blank" rel="noopener noreferrer" className="text-hacker-accent hover:underline">tavily.com</a> (1000 searches/month free)
+                      {t('settings.analysis.tavilyFreeKeyPrefix')} <a href="https://tavily.com" target="_blank" rel="noopener noreferrer" className="text-hacker-accent hover:underline">tavily.com</a> {t('settings.analysis.tavilyFreeKeySuffix')}
                     </div>
                     <button
                       onClick={saveTavilyConfig}
                       className="btn-hacker text-xs px-4 py-1.5"
                     >
-                      SAVE
+                      {t('settings.analysis.save')}
                     </button>
                   </div>
                 </div>
@@ -950,7 +952,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
             <div className="p-3">
               <div className="mb-3 border border-hacker-warn/20 bg-hacker-warn/5 p-2 rounded">
                 <div className="text-[11px] text-hacker-text-dim mb-1.5">
-                  Extensions and skills are loaded when a Pi session starts. Changes require a session reload.
+                  {t('settings.extensions.reloadHint')}
                 </div>
                 <button
                   onClick={reloadSession}
@@ -959,7 +961,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     reloadStatus === "done" ? "!bg-green-600/20 !border-green-600/50 !text-green-400" : ""
                   }`}
                 >
-                  {reloadStatus === "reloading" ? "Reloading…" : reloadStatus === "done" ? "✓ Reloaded" : "Reload session"}
+                  {reloadStatus === "reloading" ? t('settings.extensions.reloading') : reloadStatus === "done" ? t('settings.extensions.reloaded') : t('settings.extensions.reloadSession')}
                 </button>
               </div>
               <div className="flex gap-1 mb-3 border-b border-hacker-border pb-1">
@@ -970,7 +972,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                         ? "border-hacker-accent text-hacker-accent"
                         : "border-transparent text-hacker-text-dim hover:text-hacker-text"
                     }`}>
-                    {st === "packages" ? "PACKAGES" : "RESOURCES"}
+                    {st === "packages" ? t('settings.extensions.subTabs.packages') : t('settings.extensions.subTabs.resources')}
                   </button>
                 ))}
               </div>
@@ -983,7 +985,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                       value={newSource}
                       onChange={e => setNewSource(e.target.value)}
                       onKeyDown={e => e.key === "Enter" && addPackage()}
-                      placeholder="npm package or git URL (e.g. @pi/extension-memory)"
+                      placeholder={t('settings.extensions.packagePlaceholder')}
                       className="flex-1 bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
                     />
                     <button
@@ -991,13 +993,13 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                       disabled={adding || !newSource.trim()}
                       className="btn-hacker text-xs px-3 py-1.5 flex items-center gap-1 shrink-0"
                     >
-                      {adding ? "Installing..." : "ADD"}
+                      {adding ? t('settings.extensions.installing') : t('settings.extensions.add')}
                     </button>
                   </div>
 
                   {pkgList.length === 0 ? (
                     <div className="text-hacker-text-dim text-xs text-center py-8">
-                      No packages installed yet.
+                      {t('settings.extensions.noPackages')}
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -1007,12 +1009,12 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                           <div className="flex-1 min-w-0">
                             <div className="text-xs text-hacker-text-bright truncate font-mono">{pkg.source}</div>
                             <div className="text-[10px] text-hacker-text-dim flex items-center gap-2">
-                              <span className="uppercase">{pkg.type || "unknown"}</span>
-                              {pkg.scope === "project" && <span className="text-hacker-warn">project</span>}
+                              <span className="uppercase">{pkg.type || t('settings.extensions.unknownType')}</span>
+                              {pkg.scope === "project" && <span className="text-hacker-warn">{t('settings.extensions.scopeProject')}</span>}
                             </div>
                           </div>
                           <button onClick={() => removePackage(pkg.source)}
-                            className="text-hacker-text-dim hover:text-hacker-error shrink-0" title="Remove">
+                            className="text-hacker-text-dim hover:text-hacker-error shrink-0" title={t('settings.extensions.remove')}>
                             <HolafIcon name="trash" size={14} />
                           </button>
                         </div>
@@ -1030,13 +1032,13 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                   <McpSection summary={available.mcp} />
 
                   <div className="pt-2 border-t border-hacker-border">
-                    <div className="text-xs text-hacker-text-dim mb-2">Add a resource path manually:</div>
+                    <div className="text-xs text-hacker-text-dim mb-2">{t('settings.extensions.manualAddLabel')}</div>
                     <div className="flex gap-2">
                       <select id="resource-type-select" className="bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-2 py-1 rounded">
-                        <option value="extensions">Extension</option>
-                        <option value="skills">Skill</option>
-                        <option value="prompts">Prompt</option>
-                        <option value="themes">Theme</option>
+                        <option value="extensions">{t('settings.extensions.manualType.extension')}</option>
+                        <option value="skills">{t('settings.extensions.manualType.skill')}</option>
+                        <option value="prompts">{t('settings.extensions.manualType.prompt')}</option>
+                        <option value="themes">{t('settings.extensions.manualType.theme')}</option>
                       </select>
                       <input type="text" id="resource-path-input" placeholder="./path/to/resource"
                         className="flex-1 bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1 rounded focus:border-hacker-accent outline-none" />
@@ -1045,7 +1047,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                         const path = (document.getElementById("resource-path-input") as HTMLInputElement).value.trim();
                         if (path) toggleResource(type, path, true);
                       }} disabled={loading} className="btn-hacker text-xs px-3 py-1 flex items-center gap-1">
-                        <HolafIcon name="plus" size={12} /> ADD
+                        <HolafIcon name="plus" size={12} /> {t('settings.extensions.add')}
                       </button>
                     </div>
                   </div>
@@ -1053,7 +1055,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
               )}
 
               <div className="mt-3 pt-2 border-t border-hacker-border text-[10px] text-hacker-text-dim flex items-center gap-3">
-                <span>Config: <code className="text-hacker-accent">~/.pi/agent/settings.json</code></span>
+                <span>{t('settings.extensions.configPrefix')} <code className="text-hacker-accent">~/.pi/agent/settings.json</code></span>
               </div>
             </div>
           )}
@@ -1065,32 +1067,31 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
               <div className="border border-hacker-border bg-hacker-surface/50">
                 <div className="px-3 py-2 border-b border-hacker-border bg-hacker-bg/50 flex items-center gap-2">
                   <HolafIcon name="shield" size={14} className="text-hacker-accent" />
-                  <span className="text-xs font-bold text-hacker-accent tracking-wider">WEB INTERFACE AUTHENTICATION</span>
+                  <span className="text-xs font-bold text-hacker-accent tracking-wider">{t('settings.general.auth.title')}</span>
                 </div>
                 <div className="p-3 space-y-3">
                   <p className="text-[11px] text-hacker-text-dim">
-                    Set credentials to protect the web interface with HTTP Basic Authentication.
-                    Leave empty to disable authentication.
+                    {t('settings.general.auth.description')}
                   </p>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="text-hacker-text-dim text-xs block mb-1">Username</label>
+                      <label className="text-hacker-text-dim text-xs block mb-1">{t('settings.general.auth.username')}</label>
                       <input
                         type="text"
                         value={authUser}
                         onChange={e => setAuthUser(e.target.value)}
-                        placeholder="admin"
+                        placeholder={t('settings.general.auth.usernamePlaceholder')}
                         className="input-hacker w-full text-xs py-1.5 px-2"
                       />
                     </div>
                     <div>
-                      <label className="text-hacker-text-dim text-xs block mb-1">Password</label>
+                      <label className="text-hacker-text-dim text-xs block mb-1">{t('settings.general.auth.password')}</label>
                       <div className="flex gap-1">
                         <input
                           type={showPass ? "text" : "password"}
                           value={authPass}
                           onChange={e => setAuthPass(e.target.value)}
-                          placeholder="••••••••"
+                          placeholder={t('settings.general.auth.passwordPlaceholder')}
                           className="input-hacker flex-1 text-xs py-1.5 px-2"
                         />
                         <button onClick={() => setShowPass(!showPass)}
@@ -1102,7 +1103,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                   </div>
                   <button onClick={saveAuth}
                     className="btn-hacker text-xs px-4 py-1.5">
-                    SAVE CREDENTIALS
+                    {t('settings.general.auth.save')}
                   </button>
                 </div>
               </div>

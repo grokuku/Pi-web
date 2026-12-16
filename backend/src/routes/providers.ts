@@ -59,6 +59,37 @@ async function syncEngineModels(): Promise<void> {
   }
 }
 
+// ── Codes d'erreur FOURNISSEURS ───────────────────────
+// Doctrine (docs/api-errors.md) : le texte de référence est en ANGLAIS et
+// chaque erreur affichable porte un `code` stable, en plus du texte `error`.
+// Additif : un client qui ne lit que `error` continue de fonctionner.
+// L'interface TRADUIT par `code` si elle le connaît, sinon affiche `error`.
+export const PROVIDER_ERROR_CODES = {
+  typeRequired: "PROVIDER_TYPE_REQUIRED",
+  typeInvalid: "PROVIDER_TYPE_INVALID",
+  typeImmutable: "PROVIDER_TYPE_IMMUTABLE",
+  maxConcurrentInvalid: "PROVIDER_MAX_CONCURRENT_INVALID",
+  notFound: "PROVIDER_NOT_FOUND",
+  urlInvalid: "PROVIDER_URL_INVALID",
+  testBlockedPrivate: "PROVIDER_TEST_BLOCKED_PRIVATE",
+  testFailed: "PROVIDER_TEST_FAILED",
+} as const;
+
+/**
+ * Classe une erreur du test de connexion (SSRF / URL invalide / échec réseau).
+ * `validateHttpUrl` (utils/ssrf.ts) lève des Error à message fixe : on s'appuie
+ * sur ces préfixes plutôt que sur un type, sans changer son contrat.
+ */
+function classifyProviderTestError(message: string): string {
+  if (/^Blocked (link-local|loopback|private) address/i.test(message)) {
+    return PROVIDER_ERROR_CODES.testBlockedPrivate;
+  }
+  if (/^(Invalid URL|Only http\/https URLs are allowed|URL must include a hostname)/i.test(message)) {
+    return PROVIDER_ERROR_CODES.urlInvalid;
+  }
+  return PROVIDER_ERROR_CODES.testFailed;
+}
+
 // ── GET all providers ─────────────────────────────────
 
 router.get("/", (_req: Request, res: Response) => {
@@ -75,13 +106,21 @@ router.get("/", (_req: Request, res: Response) => {
 router.post("/", async (req: Request, res: Response) => {
   try {
     const { name, type, baseUrl, apiKey, maxConcurrentCalls } = req.body;
-    if (!type) return res.status(400).json({ error: "type required" });
+    if (!type) {
+      return res.status(400).json({ error: "type required", code: PROVIDER_ERROR_CODES.typeRequired });
+    }
     if (!PROVIDER_PRESETS[type as ProviderType]) {
-      return res.status(400).json({ error: `Unknown type: ${type}. Valid: ${Object.keys(PROVIDER_PRESETS).join(", ")}` });
+      return res.status(400).json({
+        error: `Unknown type: ${type}. Valid: ${Object.keys(PROVIDER_PRESETS).join(", ")}`,
+        code: PROVIDER_ERROR_CODES.typeInvalid,
+      });
     }
     // Limite de concurrence : entier 1..MAX, sinon 400 (pas de repli silencieux).
     if (maxConcurrentCalls !== undefined && normalizeMaxConcurrentCalls(maxConcurrentCalls) === undefined) {
-      return res.status(400).json({ error: `maxConcurrentCalls must be an integer between 1 and ${MAX_CONCURRENT_CALLS}` });
+      return res.status(400).json({
+        error: `maxConcurrentCalls must be an integer between 1 and ${MAX_CONCURRENT_CALLS}`,
+        code: PROVIDER_ERROR_CODES.maxConcurrentInvalid,
+      });
     }
 
     const preset = PROVIDER_PRESETS[type as ProviderType];
@@ -120,13 +159,18 @@ router.put("/:id", async (req: Request, res: Response) => {
     const { name, type, baseUrl, apiKey, maxConcurrentCalls } = req.body;
 
     const existing = getProvider(id);
-    if (!existing) return res.status(404).json({ error: "Provider not found" });
+    if (!existing) {
+      return res.status(404).json({ error: "Provider not found", code: PROVIDER_ERROR_CODES.notFound });
+    }
 
     const updates: Partial<ProviderConfig> = {};
     if (name !== undefined) updates.name = name;
     if (type !== undefined) {
       if (!PROVIDER_PRESETS[type as ProviderType]) {
-        return res.status(400).json({ error: `Unknown type: ${type}` });
+        return res.status(400).json({
+          error: `Unknown type: ${type}`,
+          code: PROVIDER_ERROR_CODES.typeInvalid,
+        });
       }
       // Le type est IMMUABLE en édition (l'UI le verrouille) : refuser toute
       // tentative de changement évite un écrasement accidentel. Un envoi du
@@ -137,7 +181,10 @@ router.put("/:id", async (req: Request, res: Response) => {
           from: existing.type,
           to: type,
         });
-        return res.status(400).json({ error: "type cannot be changed" });
+        return res.status(400).json({
+          error: "type cannot be changed",
+          code: PROVIDER_ERROR_CODES.typeImmutable,
+        });
       }
       updates.type = type;
     }
@@ -147,7 +194,10 @@ router.put("/:id", async (req: Request, res: Response) => {
     if (maxConcurrentCalls !== undefined) {
       const parsed = normalizeMaxConcurrentCalls(maxConcurrentCalls);
       if (parsed === undefined) {
-        return res.status(400).json({ error: `maxConcurrentCalls must be an integer between 1 and ${MAX_CONCURRENT_CALLS}` });
+        return res.status(400).json({
+          error: `maxConcurrentCalls must be an integer between 1 and ${MAX_CONCURRENT_CALLS}`,
+          code: PROVIDER_ERROR_CODES.maxConcurrentInvalid,
+        });
       }
       updates.maxConcurrentCalls = parsed;
     }
@@ -231,7 +281,9 @@ router.post("/:id/test", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const provider = getProvider(id);
-    if (!provider) return res.status(404).json({ error: "Provider not found" });
+    if (!provider) {
+      return res.status(404).json({ error: "Provider not found", code: PROVIDER_ERROR_CODES.notFound });
+    }
 
     // Allow overriding baseUrl/apiKey in the test request (clé saisie non
     // encore enregistrée dans le panneau d'édition).
@@ -258,7 +310,8 @@ router.post("/:id/test", async (req: Request, res: Response) => {
     const result = await testProviderConnection(testProvider, { persist: !overrideUsed });
     res.json(result);
   } catch (e: any) {
-    res.status(400).json({ error: e.message });
+    const message = e?.message || String(e);
+    res.status(400).json({ error: message, code: classifyProviderTestError(message) });
   }
 });
 

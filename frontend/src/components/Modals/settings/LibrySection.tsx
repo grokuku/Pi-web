@@ -159,7 +159,7 @@ function LibrySection() {
             type="text"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="http://libry:3007"
+            placeholder={t("settings.general.libry.urlPlaceholder")}
             data-testid="libry-url"
             className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
           />

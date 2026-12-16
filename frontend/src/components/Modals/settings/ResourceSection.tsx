@@ -1,4 +1,5 @@
 import { HolafIcon } from "../../icons/HolafIcon";
+import { useTranslation } from "../../../i18n";
 import type { ResourceType } from "./types";
 
 // ── Resource section ────────────────────────────────────
@@ -21,11 +22,13 @@ const RESOURCE_ICONS: Record<ResourceType, string> = {
   themes: "palette",
 };
 
-const RESOURCE_LABELS: Record<ResourceType, string> = {
-  extensions: "Extensions",
-  skills: "Skills",
-  prompts: "Prompts",
-  themes: "Themes",
+// Clés i18n des libellés de section (les libellés eux-mêmes vivent dans
+// fr.ts / en.ts : settings.resources.labels.*).
+const RESOURCE_LABEL_KEYS: Record<ResourceType, string> = {
+  extensions: "settings.resources.labels.extensions",
+  skills: "settings.resources.labels.skills",
+  prompts: "settings.resources.labels.prompts",
+  themes: "settings.resources.labels.themes",
 };
 
 // Une entrée peut être un motif d'exclusion SDK (« !nom » pour un nom nu,
@@ -38,7 +41,8 @@ function parseItem(raw: string): { label: string; disabled: boolean } {
 }
 
 function ResourceSection({ type, items, available, onToggle, onAdd, disabled }: ResourceSectionProps) {
-  const label = RESOURCE_LABELS[type];
+  const { t } = useTranslation();
+  const label = t(RESOURCE_LABEL_KEYS[type]);
   const itemLabels = items.map(i => parseItem(i).label);
 
   return (
@@ -50,7 +54,7 @@ function ResourceSection({ type, items, available, onToggle, onAdd, disabled }: 
       </div>
 
       {items.length === 0 && available.length === 0 ? (
-        <div className="text-[10px] text-hacker-text-dim pl-4 py-1">No {label.toLowerCase()} configured</div>
+        <div className="text-[10px] text-hacker-text-dim pl-4 py-1">{t('settings.resources.none', type)}</div>
       ) : (
         <div className="space-y-1 pl-1">
           {items.map(raw => {
@@ -58,7 +62,7 @@ function ResourceSection({ type, items, available, onToggle, onAdd, disabled }: 
             return isDisabled ? (
               <div key={raw} className="flex items-center gap-2 py-1 opacity-60">
                 <button onClick={() => onToggle(type, itemLabel, true)} disabled={disabled}
-                  className="text-hacker-text-dim hover:text-hacker-accent shrink-0" title="Enable">
+                  className="text-hacker-text-dim hover:text-hacker-accent shrink-0" title={t('settings.resources.enable')}>
                   <HolafIcon name="toggle-left" size={14} />
                 </button>
                 <span className="text-xs text-hacker-text-dim font-mono truncate flex-1">{itemLabel}</span>
@@ -66,7 +70,7 @@ function ResourceSection({ type, items, available, onToggle, onAdd, disabled }: 
             ) : (
               <div key={raw} className="flex items-center gap-2 py-1">
                 <button onClick={() => onToggle(type, itemLabel, false)} disabled={disabled}
-                  className="text-hacker-accent hover:text-hacker-error shrink-0" title="Disable">
+                  className="text-hacker-accent hover:text-hacker-error shrink-0" title={t('settings.resources.disable')}>
                   <HolafIcon name="toggle-right" size={14} />
                 </button>
                 <span className="text-xs text-hacker-text-bright font-mono truncate flex-1">{itemLabel}</span>
@@ -76,7 +80,7 @@ function ResourceSection({ type, items, available, onToggle, onAdd, disabled }: 
           {available.filter(a => !itemLabels.includes(a)).map(source => (
             <div key={source} className="flex items-center gap-2 py-1 opacity-60">
               <button onClick={() => onAdd(source)} disabled={disabled}
-                className="text-hacker-text-dim hover:text-hacker-accent shrink-0" title="Enable">
+                className="text-hacker-text-dim hover:text-hacker-accent shrink-0" title={t('settings.resources.enable')}>
                 <HolafIcon name="toggle-left" size={14} />
               </button>
               <span className="text-xs text-hacker-text-dim font-mono truncate flex-1">{source}</span>

@@ -747,11 +747,15 @@ export interface LayoutConfig {
   sizes: Record<string, number[]>;    // per-layout-type sizes (e.g. { "horizontal-2": [0.6,0.4] })
 }
 
-export const PANEL_LABELS: Record<PanelId, string> = {
-  pi: "PI (Chat)",
-  terminal: "Terminal",
-  files: "Files",
-  skills: "Skills",
+// Clés i18n des libellés LONGS des panneaux (sélecteur de slot de
+// LayoutRenderer + onglet Disposition des réglages). Les libellés eux-mêmes
+// vivent dans fr.ts / en.ts sous `panels.labels.*` : une constante partagée ne
+// peut pas être traduite (pas d'accès au `t()` courant) → on partage les CLÉS.
+export const PANEL_LABEL_KEYS: Record<PanelId, string> = {
+  pi: "panels.labels.pi",
+  terminal: "panels.labels.terminal",
+  files: "panels.labels.files",
+  skills: "panels.labels.skills",
 };
 
 // ── Design Tool Types ──────────────────────────────────────

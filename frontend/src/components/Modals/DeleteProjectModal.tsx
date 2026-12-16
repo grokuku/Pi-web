@@ -1,5 +1,6 @@
 import { HolafIcon } from "../icons/HolafIcon";
 import { ModalDialog } from "../common/ModalDialog";
+import { useTranslation } from "../../i18n";
 import type { Project } from "../../types";
 
 interface Props {
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function DeleteProjectModal({ project, onClose, onConfirm }: Props) {
+  const { t } = useTranslation();
   if (!project) return null;
 
   const isLocal = project.storage === "local";
@@ -23,10 +25,14 @@ export function DeleteProjectModal({ project, onClose, onConfirm }: Props) {
           </div>
           <div>
             <span className="text-hacker-warn font-bold text-sm tracking-wider">
-              DELETE PROJECT
+              {t("deleteProject.title")}
             </span>
             <div className="text-hacker-text-dim text-xs">
-              {isLocal ? "📁 Local project" : isRemote ? "🌐 Remote project" : "📁 Project"}
+              {isLocal
+                ? t("deleteProject.localProject")
+                : isRemote
+                  ? t("deleteProject.remoteProject")
+                  : t("deleteProject.project")}
             </div>
           </div>
         </div>
@@ -48,19 +54,19 @@ export function DeleteProjectModal({ project, onClose, onConfirm }: Props) {
 
         {/* Warning text */}
         <div className="text-hacker-text text-xs mb-4 leading-relaxed">
-          This action will remove the project from Pi-Web.
+          {t("deleteProject.intro")}
           {isLocal && (
             <>
               {" "}
-              <span className="text-hacker-warn">Choose carefully:</span> you can
-              keep the files or delete them permanently.
+              <span className="text-hacker-warn">{t("deleteProject.chooseCarefully")}</span>{" "}
+              {t("deleteProject.chooseCarefullyRest")}
             </>
           )}
           {isRemote && (
             <>
               {" "}
-              <span className="text-hacker-accent">Remote content will NOT be affected</span>
-              {" "}(GitHub repos, SSH servers, SMB shares remain untouched).
+              <span className="text-hacker-accent">{t("deleteProject.remoteNotAffected")}</span>
+              {" "}{t("deleteProject.remoteNotAffectedRest")}
             </>
           )}
         </div>
@@ -72,7 +78,7 @@ export function DeleteProjectModal({ project, onClose, onConfirm }: Props) {
             onClick={onClose}
             className="btn-hacker w-full py-2 text-xs flex items-center justify-center gap-2"
           >
-            CANCEL
+            {t("deleteProject.cancel")}
           </button>
 
           <div className="h-px bg-hacker-border my-1" />
@@ -84,10 +90,10 @@ export function DeleteProjectModal({ project, onClose, onConfirm }: Props) {
           >
             <HolafIcon name="trash" size={14} />
             <span className="text-hacker-text">
-              Delete project
+              {t("deleteProject.deleteKeepFiles")}
             </span>
             <span className="text-hacker-text-dim">
-              — keep files
+              {t("deleteProject.keepFilesSuffix")}
             </span>
           </button>
 
@@ -99,10 +105,10 @@ export function DeleteProjectModal({ project, onClose, onConfirm }: Props) {
             >
               <HolafIcon name="folder-x" size={14} />
               <span>
-                Delete project + files
+                {t("deleteProject.deleteWithFiles")}
               </span>
               <span className="opacity-70">
-                — permanent
+                {t("deleteProject.permanentSuffix")}
               </span>
             </button>
           )}
@@ -111,7 +117,7 @@ export function DeleteProjectModal({ project, onClose, onConfirm }: Props) {
         {/* Safety note for remote */}
         {isRemote && (
           <div className="mt-3 text-[10px] text-hacker-text-dim text-center">
-            💡 Remote content is always preserved. Only the local project configuration is removed.
+            {t("deleteProject.remoteSafetyNote")}
           </div>
         )}
     </ModalDialog>

@@ -22,8 +22,11 @@ const STORAGE_KEY = "pi-web-language";
 
 function detectLanguage(): Language {
   // 1. Check localStorage override
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (stored === "fr" || stored === "en") return stored;
+  //    (absent hors navigateur — tests node, SSR : ce n'est PAS une erreur)
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored === "fr" || stored === "en") return stored;
+  } catch {}
 
   // 2. Check system language
   try {

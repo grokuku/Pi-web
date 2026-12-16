@@ -41,7 +41,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
       const res = await fetch(`/api/files/browse?path=${encodeURIComponent(targetPath)}`);
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Failed to browse directory");
+        throw new Error(data.error || t("files.browser.browseFailed"));
       }
       const data: BrowseResult = await res.json();
       setEntries(data.entries);
@@ -88,7 +88,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Failed to create folder");
+        throw new Error(data.error || t("files.browser.createFolderFailed"));
       }
 
       setNewFolderName("");
@@ -148,7 +148,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
         <button
           onClick={() => browse(currentPath)}
           className="ml-auto text-hacker-text-dim hover:text-hacker-accent shrink-0"
-          title="Refresh"
+          title={t("files.browser.refresh")}
         >
           <HolafIcon name="refresh" size={12} />
         </button>
@@ -158,7 +158,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
       {loading && (
         <div className="px-3 py-4 text-center text-hacker-text-dim">
           <HolafIcon name="refresh" size={14} className="animate-spin inline mr-2" />
-          Loading...
+          {t("common.loading")}
         </div>
       )}
 
@@ -174,7 +174,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
         <div className="max-h-[200px] overflow-y-auto">
           {dirs.length === 0 && files.length === 0 && (
             <div className="px-3 py-4 text-center text-hacker-text-dim italic">
-              Empty directory
+              {t("files.browser.empty")}
             </div>
           )}
 
@@ -215,7 +215,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
             onKeyDown={handleNewFolderKeyDown}
-            placeholder="folder name..."
+            placeholder={t("files.browser.folderNamePlaceholder")}
             className="bg-transparent border-b border-hacker-border text-hacker-text-bright text-xs flex-1 outline-none px-1 py-0.5 focus:border-hacker-accent"
             autoFocus
           />
@@ -236,7 +236,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
           className="flex items-center gap-1 text-hacker-text-dim hover:text-hacker-accent transition-colors"
         >
           <HolafIcon name="plus" size={12} />
-          <span>New Folder</span>
+          <span>{t("files.browser.newFolder")}</span>
         </button>
 
         <div className="flex-1" />
@@ -249,7 +249,7 @@ export function FileBrowser({ initialPath, storage, onSelect, selectedPath }: Pr
           }`}
         >
           <HolafIcon name="check" size={12} />
-          {isSelected ? "Selected" : "Navigate to pick"}
+          {isSelected ? t("files.browser.selected") : t("files.browser.navigateToPick")}
         </div>
       </div>
     </div>

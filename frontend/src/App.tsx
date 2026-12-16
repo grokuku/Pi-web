@@ -548,7 +548,7 @@ function App() {
       if (!Array.isArray(data)) {
         console.error("Failed to load projects: response is not an array", data);
         setProjects([]);
-        setProjectsError("Unexpected server response");
+        setProjectsError(getT()("error.unexpectedServerResponse"));
         return;
       }
       setProjects(data);
@@ -824,7 +824,7 @@ function App() {
       const res = await fetch(`/api/projects/${project.id}${queryParam}`, { method: "DELETE" });
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Failed to delete project");
+        throw new Error(data.error || t("error.deleteProjectDefault"));
       }
       if (activeProject?.id === project.id) {
         setActiveProject(null);
@@ -1072,7 +1072,7 @@ function App() {
         {/* Background streaming count */}
         {backgroundStreamingProjects.length > 0 && (
           <>
-            <span className="text-xs text-hacker-warn hidden md:inline"><PiLogo className="w-3.5 h-3.5 inline" />{backgroundStreamingProjects.length} bg</span>
+            <span className="text-xs text-hacker-warn hidden md:inline"><PiLogo className="w-3.5 h-3.5 inline" />{t('header.bgStreaming', backgroundStreamingProjects.length)}</span>
             <div className="w-px h-4 bg-hacker-border-right hidden md:block" />
           </>
         )}
@@ -1112,10 +1112,10 @@ function App() {
           <span className="hidden xl:inline px-1.5 text-[9px] tracking-widest text-hacker-text-dim select-none border-r border-hacker-border/60 mr-0.5">
             {t('header.panelsGroup')}
           </span>
-          {renderPanelSwitch("pi", "PI", <PiLogo className="w-3 h-3" />)}
-          {renderPanelSwitch("terminal", "TERM", <HolafIcon name="terminal" size={11} />)}
-          {renderPanelSwitch("files", "FILES", <HolafIcon name="folder" size={11} />)}
-          {renderPanelSwitch("skills", "SKILLS", <HolafIcon name="lightbulb" size={11} />)}
+          {renderPanelSwitch("pi", t('panels.short.pi'), <PiLogo className="w-3 h-3" />)}
+          {renderPanelSwitch("terminal", t('panels.short.terminal'), <HolafIcon name="terminal" size={11} />)}
+          {renderPanelSwitch("files", t('panels.short.files'), <HolafIcon name="folder" size={11} />)}
+          {renderPanelSwitch("skills", t('panels.short.skills'), <HolafIcon name="lightbulb" size={11} />)}
         </div>
 
         <div className="w-px h-4 bg-hacker-border-right hidden lg:block" />
@@ -1142,7 +1142,7 @@ function App() {
             title={lastPreview ? t('header.preview') : t('header.previewDisabled')}
             aria-label={t('header.preview')}
           >
-            PREVIEW
+            {t('header.previewLabel')}
           </button>
 
           {/* Graph 3D button */}
@@ -1321,22 +1321,22 @@ function App() {
 
       {/* FLOATING PANELS (Windows) */}
       {panels.pi?.visible && panels.pi?.floating && (
-        <Window id="pi-float" title="PI" icon={<PiLogo className="w-4 h-4 text-hacker-accent" />} onClose={() => hidePanel("pi")} onDock={() => dockPanel("pi")}>
+        <Window id="pi-float" title={t('panels.pi')} icon={<PiLogo className="w-4 h-4 text-hacker-accent" />} onClose={() => hidePanel("pi")} onDock={() => dockPanel("pi")}>
           <ChatView send={send} on={on} activeProject={activeProject} isStreaming={isStreaming} session={session} projectId={activeProject?.id || ""} activeMode={activeMode} connected={connected} pendingMessages={queueSize} onQuit={handleQuit} activity={activeActivity} />
         </Window>
       )}
       {panels.terminal?.visible && panels.terminal?.floating && (
-        <Window id="term-float" title="TERMINAL" icon="🖥" onClose={() => hidePanel("terminal")} onDock={() => dockPanel("terminal")}>
+        <Window id="term-float" title={t('panels.terminal')} icon="🖥" onClose={() => hidePanel("terminal")} onDock={() => dockPanel("terminal")}>
           <TerminalView send={send} on={on} activeProject={activeProject} isActive={false} />
         </Window>
       )}
       {panels.files?.visible && panels.files?.floating && (
-        <Window id="files-float" title="FILES" icon="📁" onClose={() => hidePanel("files")} onDock={() => dockPanel("files")}>
+        <Window id="files-float" title={t('panels.files')} icon="📁" onClose={() => hidePanel("files")} onDock={() => dockPanel("files")}>
           <FileExplorer project={activeProject} onReferenceFile={handleReferenceFile} on={on} />
         </Window>
       )}
       {panels.skills?.visible && panels.skills?.floating && (
-        <Window id="skills-float" title="SKILLS" icon={<HolafIcon name="lightbulb" size={12} className="text-hacker-accent" />} onClose={() => hidePanel("skills")} onDock={() => dockPanel("skills")}>
+        <Window id="skills-float" title={t('panels.skills')} icon={<HolafIcon name="lightbulb" size={12} className="text-hacker-accent" />} onClose={() => hidePanel("skills")} onDock={() => dockPanel("skills")}>
           <SkillsPanel activeProjectId={activeProject?.id} />
         </Window>
       )}

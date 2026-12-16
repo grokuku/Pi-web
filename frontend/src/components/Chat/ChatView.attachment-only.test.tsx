@@ -17,6 +17,12 @@
 //  3. texte + fichier ⇒ chaîne STRICTEMENT inchangée (`<refs>\n\n<texte>`) ;
 //  4. sans texte ni fichier ⇒ AUCUN envoi ;
 //  5. la bulle affichée garde son placeholder « 📎 nom ».
+//
+// i18n : le libellé n'est plus en dur dans `utils/attachment-message.ts` (module
+// pur) — `ChatView.handleSend` l'injecte depuis `useTranslation()`. Les tests
+// ci-dessous forcent `pi-web-language = "en"` (cf. beforeEach) ⇒ ils attendent
+// donc la formulation ANGLAISE ; le cas FR est couvert par un test dédié plus
+// bas (formulation historique) et par `utils/attachment-message.test.ts`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -44,6 +50,7 @@ vi.mock("../../hooks/useChatHistory", async () => {
 });
 
 import { I18nProvider } from "../../i18n";
+import { en } from "../../i18n/en";
 import { ChatView } from "./ChatView";
 
 const handlers = new Map<string, (msg: any) => void>();
@@ -167,7 +174,10 @@ describe("envoi d'un fichier SANS texte", () => {
     // …et jamais réduit au SEUL bloc de références techniques.
     expect(sent.message).not.toBe("📎 **notes.txt** (id: att-1, 5 B)");
     const lines: string[] = sent.message.split("\n");
-    expect(lines[0]).toBe("[fichier joint sans texte : notes.txt]");
+    // Libellé i18n-compliant (langue forcée à "en" par beforeEach) : la
+    // formulation anglaise du dictionnaire, identique à `en.chat.attachmentsOnly.one`.
+    expect(lines[0]).toBe("[file attached without text: notes.txt]");
+    expect(lines[0]).toBe(en.chat.attachmentsOnly.one("notes.txt"));
     // Le bloc de références est CONSERVÉ : `id` indispensable à analyze_file.
     expect(lines[1]).toBe("📎 **notes.txt** (id: att-1, 5 B)");
     // Aucune part de texte vide dans le contenu construit par le SDK.
@@ -181,7 +191,7 @@ describe("envoi d'un fichier SANS texte", () => {
 
     const sent = lastPrompt();
     expect(sent).toBeTruthy();
-    expect(sent.message.startsWith("[fichier joint sans texte : photo.png]\n")).toBe(true);
+    expect(sent.message.startsWith("[file attached without text: photo.png]\n")).toBe(true);
     expect(sent.message).toContain("(id: att-img, 3 B)");
     // L'image part bien dans le même message (part image du SDK).
     expect(Array.isArray(sent.images)).toBe(true);
@@ -196,7 +206,8 @@ describe("envoi d'un fichier SANS texte", () => {
     await pressEnter();
 
     const sent = lastPrompt();
-    expect(sent.message.split("\n")[0]).toBe("[fichiers joints sans texte : a.txt, b.txt]");
+    expect(sent.message.split("\n")[0]).toBe("[files attached without text: a.txt, b.txt]");
+    expect(sent.message.split("\n")[0]).toBe(en.chat.attachmentsOnly.many("a.txt, b.txt"));
   });
 
   it("texte + fichier ⇒ message STRICTEMENT inchangé (<refs>\\n\\n<texte>)", async () => {
@@ -212,6 +223,7 @@ describe("envoi d'un fichier SANS texte", () => {
     );
     // Aucun libellé « sans texte » quand il y a du texte saisi.
     expect(sent.message).not.toContain("sans texte");
+    expect(sent.message).not.toContain("without text");
   });
 
   it("cas symétrique : sans texte ni fichier ⇒ AUCUN envoi", async () => {
@@ -235,6 +247,17 @@ describe("envoi d'un fichier SANS texte", () => {
     expect(bubble.content).toBe("📎 notes.txt");
     expect(screen.getByText("📎 notes.txt")).toBeTruthy();
     // Le libellé « sans texte » n'apparaît JAMAIS dans l'écran.
-    expect(screen.queryByText(/sans texte/)).toBeNull();
+    expect(screen.queryByText(/sans texte|without text/)).toBeNull();
+  });
+
+  it("langue FR ⇒ formulation historique conservée : « [fichier joint sans texte : …] »", async () => {
+    localStorage.setItem("pi-web-language", "fr");
+    const { container } = renderChat();
+    await attachFile(container, new File(["hello"], "notes.txt", { type: "text/plain" }), "att-1");
+    await pressEnter();
+
+    const sent = lastPrompt();
+    expect(sent.message.split("\n")[0]).toBe("[fichier joint sans texte : notes.txt]");
+    expect(sent.message.split("\n")[1]).toBe("📎 **notes.txt** (id: att-1, 5 B)");
   });
 });

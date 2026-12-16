@@ -556,7 +556,7 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
                     <HolafIcon name="star" size={8} className={isDefault ? "text-hacker-accent fill-hacker-accent shrink-0" : "text-transparent shrink-0"} />
                     <span className="truncate flex-1">{m.name}</span>
                     {m.providerId && getProviderName(m.providerId) && <span className="text-[10px] text-hacker-text-dim shrink-0 hidden sm:inline">({getProviderName(m.providerId)})</span>}
-                    <span className="flex items-center gap-1 shrink-0">{resolveModelCapability(m, "vision") && <span className="text-[10px]" title="Vision">👁️</span>}{resolveModelCapability(m, "reasoning") && <span className="text-[10px]" title="Reasoning">🧠</span>}<span className="text-[8px] text-hacker-text-dim/60" title="Context window">{fmtCtx(m.contextWindow)}</span></span>
+                    <span className="flex items-center gap-1 shrink-0">{resolveModelCapability(m, "vision") && <span className="text-[10px]" title={t('modelSwitch.visionTitle')}>👁️</span>}{resolveModelCapability(m, "reasoning") && <span className="text-[10px]" title={t('modelSwitch.reasoningTitle')}>🧠</span>}<span className="text-[8px] text-hacker-text-dim/60" title={t('modelSwitch.contextWindowTitle')}>{fmtCtx(m.contextWindow)}</span></span>
                     {isModelSelected && <span className="text-hacker-accent text-[10px] shrink-0">●</span>}
                   </button>
                   {/* Niveau de réflexion DÉFAUT du modèle (les catégories de
@@ -580,7 +580,7 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
           </div>
         ) : (
           <div className="px-3 py-1.5 text-[11px] text-hacker-text-dim italic">
-            No models configured
+            {t('modelSwitch.noModels')}
           </div>
         )}
 
@@ -600,7 +600,7 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
         <RoutingConfigModal
           onClose={() => setShowRoutingConfig(false)}
           onSave={async (routing: RoutingConfig) => {
-            if (!activeProjectId) throw new Error("Aucun projet actif");
+            if (!activeProjectId) throw new Error(t('modelSwitch.noActiveProject'));
             const res = await fetch(`/api/model-library/projects/${activeProjectId}/mode`, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
@@ -641,30 +641,30 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
             <div className="flex items-center gap-2 mb-4">
               <span className="text-xl">📦</span>
               <span className="text-hacker-warn font-bold text-sm tracking-wider">
-                CONTEXT TOO LARGE
+                {t('modelSwitch.compactTitle')}
               </span>
             </div>
 
             <div className="text-sm space-y-2 mb-6">
               <p className="text-hacker-text">
-                This model has a <strong className="text-hacker-error">smaller context window</strong> than your current conversation size.
+                {t('modelSwitch.compactTooLarge1')}{" "}<strong className="text-hacker-error">{t('modelSwitch.compactTooLarge2')}</strong>{" "}{t('modelSwitch.compactTooLarge3')}
               </p>
               <div className="bg-hacker-bg/50 border border-hacker-border p-3 text-xs space-y-1">
                 <div className="text-hacker-text-dim">
-                  Current context: <span className="text-hacker-accent">{fmtCtx(compactConfirm.currentTokens)}</span>
+                  {t('modelSwitch.currentContext')} <span className="text-hacker-accent">{fmtCtx(compactConfirm.currentTokens)}</span>
                 </div>
                 <div className="text-hacker-text-dim">
-                  New model's window: <span className="text-hacker-error">{fmtCtx(compactConfirm.newWindow)}</span>
+                  {t('modelSwitch.newWindow')} <span className="text-hacker-error">{fmtCtx(compactConfirm.newWindow)}</span>
                 </div>
               </div>
               <p className="text-hacker-text-dim text-xs">
-                You can compact the conversation first to fit within the smaller window, preserving key information.
+                {t('modelSwitch.compactAdvice')}
               </p>
             </div>
 
             <div className="flex gap-2 justify-end">
               <button onClick={() => setCompactConfirm(null)} className="btn-hacker text-xs">
-                CANCEL
+                {t('common.cancel').toUpperCase()}
               </button>
               <button
                 onClick={async () => {
@@ -675,7 +675,7 @@ export function ModelQuickSwitch({ activeMode, activeProjectId, modelChangeVersi
                 }}
                 className="btn-hacker danger text-xs"
               >
-                COMPACT &amp; SWITCH
+                {t('modelSwitch.compactAndSwitch')}
               </button>
             </div>
           </div>

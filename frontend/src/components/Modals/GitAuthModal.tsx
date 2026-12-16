@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { HolafIcon } from "../icons/HolafIcon";
 import { ModalDialog } from "../common/ModalDialog";
+import { useTranslation } from "../../i18n";
 import type { Project } from "../../types";
 import { looksLikeSshRemote, suggestedHttpsRemote } from "../../utils/git-errors";
 
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export function GitAuthModal({ project, onClose, onConfigured, initialError }: Props) {
+  const { t } = useTranslation();
   const [username, setUsername] = useState("");
   const [token, setToken] = useState("");
   const [loading, setLoading] = useState(false);
@@ -25,7 +27,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
 
   const handleSave = async () => {
     if (!username.trim() || !token.trim()) {
-      setError("Both username and token are required");
+      setError(t("git.auth.usernameRequired"));
       return;
     }
     setLoading(true);
@@ -38,7 +40,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
       });
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Failed to save credentials");
+        throw new Error(data.error || t("git.auth.saveFailed"));
       }
       onConfigured();
     } catch (err: any) {
@@ -62,7 +64,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
           <div className="flex items-center gap-2">
             <HolafIcon name="key" size={16} className="text-hacker-warn" />
             <span className="text-hacker-warn font-bold text-sm tracking-wider">
-              GIT AUTHENTICATION REQUIRED
+              {t("git.auth.title")}
             </span>
           </div>
           <button onClick={onClose} className="text-hacker-text-dim hover:text-hacker-text">
@@ -73,14 +75,15 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
         {/* Explanation */}
         <div className="text-hacker-text-dim text-xs mb-4 bg-hacker-bg/30 border border-hacker-border p-3 space-y-2">
           <p>
-            The remote repository requires authentication. Enter your credentials to enable push/pull operations.
+            {t("git.auth.intro")}
           </p>
           {isGitHub && (
             <p className="flex items-start gap-1.5">
               <HolafIcon name="alert-triangle" size={12} className="text-hacker-warn shrink-0 mt-0.5" />
               <span>
-                GitHub requires a <strong className="text-hacker-accent">Personal Access Token (PAT)</strong> instead of your password.
-                Create one at{" "}
+                {t("git.auth.githubHint1")}{" "}
+                <strong className="text-hacker-accent">{t("git.auth.githubPat")}</strong>{" "}
+                {t("git.auth.githubHint2")}{" "}
                 <a
                   href="https://github.com/settings/tokens/new?scopes=repo"
                   target="_blank"
@@ -89,7 +92,8 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
                 >
                   github.com/settings/tokens <HolafIcon name="external-link" size={10} />
                 </a>
-                {" "}(select <em>repo</em> scope).
+                {" "}{t("git.auth.githubHint3")} <em>{t("git.auth.githubScopeRepo")}</em>{" "}
+                {t("git.auth.githubHint4")}
               </span>
             </p>
           )}
@@ -97,8 +101,9 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
             <p className="flex items-start gap-1.5">
               <HolafIcon name="alert-triangle" size={12} className="text-hacker-warn shrink-0 mt-0.5" />
               <span>
-                GitLab requires an <strong className="text-hacker-accent">Access Token</strong> instead of your password.
-                Create one at{" "}
+                {t("git.auth.gitlabHint1")}{" "}
+                <strong className="text-hacker-accent">{t("git.auth.gitlabToken")}</strong>{" "}
+                {t("git.auth.gitlabHint2")}{" "}
                 <a
                   href="https://gitlab.com/-/user_settings/personal_access_tokens"
                   target="_blank"
@@ -107,7 +112,8 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
                 >
                   gitlab.com/user_settings/personal_access_tokens <HolafIcon name="external-link" size={10} />
                 </a>
-                {" "}(select <em>write_repository</em> scope).
+                {" "}{t("git.auth.gitlabHint3")} <em>{t("git.auth.gitlabScope")}</em>{" "}
+                {t("git.auth.gitlabHint4")}
               </span>
             </p>
           )}
@@ -115,14 +121,16 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
             <p className="flex items-start gap-1.5">
               <HolafIcon name="alert-triangle" size={12} className="text-hacker-warn shrink-0 mt-0.5" />
               <span>
-                Most git hosts require a <strong className="text-hacker-accent">token</strong> instead of your account password for HTTPS authentication.
+                {t("git.auth.otherHint1")}{" "}
+                <strong className="text-hacker-accent">{t("git.auth.otherToken")}</strong>{" "}
+                {t("git.auth.otherHint2")}
               </span>
             </p>
           )}
           <p className="text-hacker-text-dim/70 text-[10px]">
-            Credentials are saved encrypted (AES-256-GCM) in Pi-Web's data volume
-            (<span className="font-mono">.data/credentials.enc</span>) — never in the repository and never in
-            the remote URL. Use “Forget credentials” in the Git panel to delete them.
+            {t("git.auth.credsHint1")}
+            <span className="font-mono">{t("git.auth.credsFile")}</span>
+            {t("git.auth.credsHint2")}
           </p>
         </div>
 
@@ -132,10 +140,11 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
           <div className="text-hacker-warn text-xs mb-3 border border-hacker-warn/40 bg-hacker-warn/5 p-2 space-y-1">
             <div className="flex items-center gap-1.5">
               <HolafIcon name="alert-triangle" size={12} />
-              This repository uses an <strong>SSH</strong> remote (<span className="font-mono">{remote}</span>).
+              {t("git.auth.sshRemote1")} <strong>{t("git.auth.sshRemoteSsh")}</strong> {t("git.auth.sshRemote2")}
+              <span className="font-mono">{remote}</span>{t("git.auth.sshRemote3")}
             </div>
             <div className="text-hacker-text-dim text-[10px]">
-              A token can only be used over HTTPS. Switch the remote first, then save your token:
+              {t("git.auth.sshTokenHint")}
             </div>
             <code className="block text-[10px] font-mono text-hacker-info break-all">
               {httpsEquiv
@@ -156,14 +165,14 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
           <div>
             <label className="text-hacker-text-dim text-[10px] block mb-1 flex items-center gap-1.5">
               <HolafIcon name="user" size={10} />
-              USERNAME
+              {t("git.auth.usernameLabel")}
             </label>
             <input
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="input-hacker w-full text-xs"
-              placeholder={isGitHub ? "your-github-username" : isGitLab ? "your-gitlab-username" : "username"}
+              placeholder={isGitHub ? t("git.auth.placeholderGithubUser") : isGitLab ? t("git.auth.placeholderGitlabUser") : t("git.auth.placeholderUser")}
               autoFocus
               onKeyDown={(e) => { if (e.key === "Enter") handleSave(); }}
             />
@@ -172,19 +181,21 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
           <div>
             <label className="text-hacker-text-dim text-[10px] block mb-1 flex items-center gap-1.5">
               <HolafIcon name="key" size={10} />
-              PASSWORD / TOKEN
+              {t("git.auth.passwordLabel")}
             </label>
             <input
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
               className="input-hacker w-full text-xs font-mono"
-              placeholder={isGitHub ? "ghp_xxxxxxxxxxxxxxxxxxxx" : isGitLab ? "glpat-xxxxxxxxxxxxxxxxxxxx" : "token or password"}
+              placeholder={isGitHub ? "ghp_xxxxxxxxxxxxxxxxxxxx" : isGitLab ? "glpat-xxxxxxxxxxxxxxxxxxxx" : t("git.auth.placeholderToken")}
               onKeyDown={(e) => { if (e.key === "Enter") handleSave(); }}
             />
             {isGitHub && (
               <div className="text-hacker-text-dim/60 text-[9px] mt-1">
-                Use a PAT with <span className="text-hacker-accent">repo</span> scope — classic or fine-grained.
+                {t("git.auth.patHint1")}{" "}
+                <span className="text-hacker-accent">{t("git.auth.patScopeRepo")}</span>{" "}
+                {t("git.auth.patHint2")}
               </div>
             )}
           </div>
@@ -192,7 +203,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
 
         <div className="flex gap-2 justify-end pt-4">
           <button onClick={onClose} className="btn-hacker text-xs" disabled={loading}>
-            CANCEL
+            {t("git.auth.cancel")}
           </button>
           <button
             onClick={handleSave}
@@ -204,7 +215,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
             ) : (
               <HolafIcon name="key" size={12} />
             )}
-            {loading ? "SAVING..." : "SAVE"}
+            {loading ? t("git.auth.saving") : t("git.auth.save")}
           </button>
         </div>
     </ModalDialog>

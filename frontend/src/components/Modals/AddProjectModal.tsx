@@ -286,7 +286,7 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="input-hacker w-full"
-                placeholder="my-awesome-project"
+                placeholder={t('addProject.inputNamePlaceholder')}
                 autoFocus
               />
             </div>
@@ -368,7 +368,7 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
                     value={sshUser}
                     onChange={(e) => setSshUser(e.target.value)}
                     className="input-hacker w-full text-xs"
-                    placeholder="root"
+                    placeholder={t('addProject.sshUserPlaceholder')}
                   />
                 </div>
                 <div>
@@ -550,7 +550,7 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
                     value={gitRemote}
                     onChange={(e) => setGitRemote(e.target.value)}
                     className="input-hacker w-full text-xs"
-                    placeholder="https://github.com/user/repo.git"
+                    placeholder={t('addProject.gitRemotePlaceholder')}
                   />
                 </div>
 
@@ -564,7 +564,7 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
                     value={gitBranch}
                     onChange={(e) => setGitBranch(e.target.value)}
                     className="input-hacker w-full text-xs"
-                    placeholder="main"
+                    placeholder={t('addProject.gitBranchPlaceholder')}
                   />
                 </div>
               </div>

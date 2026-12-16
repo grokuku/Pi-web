@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { HolafIcon } from "../../icons/HolafIcon";
 import { useTranslation } from "../../../i18n";
+import { resolveServerError } from "../../../i18n/error-codes";
 
 // ── Security Tab ──────────────────────────────────────
 
@@ -65,7 +66,9 @@ function SecurityTab() {
             .join(" · ");
           throw new Error(`${t("settings.security.origins.saveError")} — ${bad}`);
         }
-        throw new Error(data.error || t("settings.security.origins.saveError"));
+        // Doctrine (docs/api-errors.md) : `code` traduit si connu, sinon
+        // le texte `error` du serveur tel quel.
+        throw new Error(resolveServerError(t, data, t("settings.security.origins.saveError")));
       }
       setOrigins(data.origins || []);
       setEffective(data);
@@ -115,7 +118,7 @@ function SecurityTab() {
                       value={o}
                       onChange={e => updateOrigin(i, e.target.value)}
                       onKeyDown={e => e.key === "Enter" && saveOrigins()}
-                      placeholder="https://pi.example.com"
+                      placeholder={t('settings.security.origins.placeholder')}
                       spellCheck={false}
                       className="input-hacker flex-1 text-xs py-1.5 px-2 font-mono"
                     />

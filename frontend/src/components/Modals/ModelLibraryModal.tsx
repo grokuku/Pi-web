@@ -4,7 +4,8 @@ import { HolafIcon } from "../icons/HolafIcon";
 import { ModalDialog } from "../common/ModalDialog";
 import type { ModelLibrary, RegisteredModel, ProviderConfig, DiscoveredModel, ProviderType } from "../../types";
 import { PROVIDER_PRESETS, resolveModelCapability } from "../../types";
-import { useTranslation } from "../../i18n";
+import { useTranslation, type TFunction } from "../../i18n";
+import { resolveServerError } from "../../i18n/error-codes";
 import { addModels, updateModel, removeModel, setDefaultModel, apiErrorLabels } from "../../utils/model-library-api";
 import { MAX_PROVIDER_LIMIT, effectiveProviderCalls, normalizeProviderCallsInput } from "../../utils/concurrency";
 
@@ -149,12 +150,17 @@ export function ModelLibraryModal({ onClose, session, onModelApplied }: Props) {
 
 // ── Providers Tab ─────────────────────────────────────────
 
-/** Message d'erreur lisible d'une réponse HTTP en échec (jamais un secret). */
-async function responseError(res: Response): Promise<string> {
+/**
+ * Message d'erreur lisible d'une réponse HTTP en échec (jamais un secret).
+ * Doctrine (docs/api-errors.md) : le serveur joint un `code` stable au texte
+ * anglais → traduction par code si connue, sinon texte du serveur tel quel.
+ */
+async function responseError(res: Response, t: TFunction): Promise<string> {
   try {
     const data = await res.json();
-    if (data && typeof data === "object" && typeof (data as any).error === "string" && (data as any).error) {
-      return (data as any).error as string;
+    if (data && typeof data === "object") {
+      const message = resolveServerError(t, data as { error?: unknown; code?: unknown });
+      if (message) return message;
     }
   } catch { /* corps non JSON → statut seul */ }
   return `HTTP ${res.status}`;
@@ -199,7 +205,7 @@ export function ProvidersTab({ providers, setProviders, setError }: {
     try {
       const res = await fetch(`/api/providers/${id}`, { method: "DELETE" });
       if (!res.ok) {
-        setError(await responseError(res));
+        setError(await responseError(res, t));
         return;
       }
       setProviders(providers.filter(p => p.id !== id));
@@ -228,7 +234,8 @@ export function ProvidersTab({ providers, setProviders, setError }: {
       const data: any = await res.json().catch(() => null);
       const durationMs = typeof data?.durationMs === "number" ? data.durationMs : Math.round(performance.now() - startedAt);
       if (!res.ok) {
-        fail((data && typeof data.error === "string" && data.error) || `HTTP ${res.status}`);
+        // Refus de la route (anti-SSRF, URL invalide…) : `code` traduit si connu.
+        fail(resolveServerError(t, data, `HTTP ${res.status}`));
         return;
       }
       if (data?.ok) {
@@ -246,7 +253,9 @@ export function ProvidersTab({ providers, setProviders, setError }: {
           if (Array.isArray(list)) setProviders(list);
         }
       } else {
-        fail(data?.error || t('modelLibrary.connectionFailed'));
+        // Échec du test (HTTP non-OK, clé manquante, réseau…) : le résultat porte
+        // `error` + `code` (doctrine) → traduction par code, sinon texte brut.
+        fail(resolveServerError(t, data, t('modelLibrary.connectionFailed')));
       }
     } catch (e: any) {
       fail(e?.message || t('modelLibrary.connectionFailed'));
@@ -324,7 +333,7 @@ export function ProvidersTab({ providers, setProviders, setError }: {
               });
               if (!res.ok) {
                 // Échec : le panneau RESTE ouvert et l'erreur du serveur s'affiche.
-                setError(await responseError(res));
+                setError(await responseError(res, t));
                 return;
               }
               const newP = await res.json();
@@ -353,7 +362,7 @@ export function ProvidersTab({ providers, setProviders, setError }: {
               });
               if (!res.ok) {
                 // Échec : le panneau RESTE ouvert et l'erreur du serveur s'affiche.
-                setError(await responseError(res));
+                setError(await responseError(res, t));
                 return;
               }
               const updated = await res.json();

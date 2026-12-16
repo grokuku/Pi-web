@@ -114,6 +114,7 @@ function DirNode({
   onReferenceFile?: (path: string) => void;
   projectId?: string;
 }) {
+  const { t } = useTranslation();
   const isExpanded = node.loaded && node.children && node.children.length > 0;
   const isDir = node.type === "dir";
   const isSelected = selectedPaths.has(node.path);
@@ -170,9 +171,9 @@ function DirNode({
               }
             }}
             className="ml-auto text-hacker-accent hover:text-hacker-accent/80 text-[10px] px-1 py-0.5 border border-hacker-accent/30 rounded"
-            title="Reference this file in next prompt"
+            title={t("files.explorer.referenceInPrompt")}
           >
-            Ref
+            {t("files.explorer.refLabel")}
           </button>
         )}
       </div>
@@ -253,7 +254,7 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
   const expandDir = useCallback(async (node: TreeNode) => {
     try {
       const res = await fetch(`/api/files/browse?path=${encodeURIComponent(node.path)}`);
-      if (!res.ok) { const data = await res.json(); setError(data.error || "Failed to browse"); return; }
+      if (!res.ok) { const data = await res.json(); setError(data.error || t("files.explorer.browseFailed")); return; }
       const data: BrowseResult = await res.json();
       const sorted = sortEntries(data.entries);
       const children: TreeNode[] = sorted.map((e) => ({
@@ -267,7 +268,7 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
       });
       setError("");
     } catch (e: any) { setError(e.message); }
-  }, []);
+  }, [t]);
 
   const handleExpand = useCallback((node: TreeNode) => {
     if (node.type === "file") return;
@@ -307,8 +308,8 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
     try {
       const res = await fetch(`/api/files/read?path=${encodeURIComponent(filePath)}`);
       if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: "Failed to load file" }));
-        setPreviewError(data.error || "Failed to load file");
+        const data = await res.json().catch(() => ({ error: t("files.explorer.loadFileFailed") }));
+        setPreviewError(data.error || t("files.explorer.loadFileFailed"));
         return;
       }
       const contentType = res.headers.get("content-type") || "";
@@ -322,7 +323,7 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
       setEditContent(data.content);
     } catch (e: any) { setPreviewError(e.message); }
     finally { setLoading(false); }
-  }, []);
+  }, [t]);
 
   const handleSave = useCallback(async () => {
     if (!selectedPath || !editContent) return;
@@ -335,7 +336,7 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
       });
       if (!res.ok) {
         const data = await res.json();
-        setError(data.error || "Save failed");
+        setError(data.error || t("files.explorer.saveFailed"));
         return;
       }
       setEditMode(false);
@@ -378,13 +379,13 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
       formData.append("targetPath", rootPath);
       const res = await fetch("/api/files/upload", { method: "POST", body: formData });
       const data = await res.json();
-      if (!res.ok) { setError(data.error || "Upload failed"); return; }
+      if (!res.ok) { setError(data.error || t("files.explorer.uploadFailed")); return; }
       // Refresh tree
       handleRefresh();
       setSelectedPaths(new Set());
     } catch (e: any) { setError(e.message); }
     finally { setUploading(false); }
-  }, [project?.cwd]);
+  }, [project?.cwd, t]);
 
   const handleRefresh = useCallback(() => {
     setSelectedPath(null);
@@ -516,7 +517,7 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
   if (!project) {
     return (
       <div className="h-full flex items-center justify-center text-hacker-text-dim">
-        <span>Select a project to browse files...</span>
+        <span>{t("files.explorer.selectProject")}</span>
       </div>
     );
   }
@@ -526,17 +527,17 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
       {/* Tree panel */}
       <div style={{ width: treeWidth }} className="shrink-0 border-r border-hacker-border-bright bg-hacker-surface/50 flex flex-col relative">
         <div className="flex items-center justify-between px-2 py-1.5 border-b border-hacker-border">
-          <span className="text-hacker-accent text-[10px] tracking-widest">FILES</span>
+          <span className="text-hacker-accent text-[10px] tracking-widest">{t("files.title")}</span>
           <div className="flex items-center gap-1">
             {/* Select all */}
             {tree && (
-              <button onClick={selectAll} className="text-hacker-text-dim hover:text-hacker-accent" title="Select all files">
+              <button onClick={selectAll} className="text-hacker-text-dim hover:text-hacker-accent" title={t("files.explorer.selectAll")}>
                 <HolafIcon name="check-check" size={12} />
               </button>
             )}
             {/* Upload button */}
             <button onClick={() => fileInputRef.current?.click()} disabled={uploading}
-              className="text-hacker-text-dim hover:text-hacker-accent disabled:opacity-30" title="Upload files">
+              className="text-hacker-text-dim hover:text-hacker-accent disabled:opacity-30" title={t("files.explorer.upload")}>
               <HolafIcon name="upload" size={12} />
             </button>
             <input ref={fileInputRef} type="file" multiple className="hidden"
@@ -545,11 +546,11 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
             {/* Download button */}
             {(selectedPaths.size > 0 || selectedPath) && (
               <button onClick={handleDownload} disabled={downloading}
-                className="text-hacker-text-dim hover:text-hacker-accent disabled:opacity-30" title="Download selected">
+                className="text-hacker-text-dim hover:text-hacker-accent disabled:opacity-30" title={t("files.explorer.downloadSelected")}>
                 <HolafIcon name="download" size={12} />
               </button>
             )}
-            <button onClick={handleRefresh} className="text-hacker-text-dim hover:text-hacker-accent" title="Refresh">
+            <button onClick={handleRefresh} className="text-hacker-text-dim hover:text-hacker-accent" title={t("files.explorer.refresh")}>
               <HolafIcon name="refresh" size={12} />
             </button>
           </div>
@@ -557,8 +558,8 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
 
         {selectedPaths.size > 0 && (
           <div className="px-2 py-1 bg-hacker-accent/10 text-hacker-accent text-[10px] border-b border-hacker-border flex items-center justify-between">
-            <span>{selectedPaths.size} selected</span>
-            <button onClick={() => setSelectedPaths(new Set())} className="text-hacker-text-dim hover:text-hacker-text text-[10px]">CLEAR</button>
+            <span>{t("files.explorer.selectedCount", selectedPaths.size)}</span>
+            <button onClick={() => setSelectedPaths(new Set())} className="text-hacker-text-dim hover:text-hacker-text text-[10px]">{t("files.explorer.clear")}</button>
           </div>
         )}
 
@@ -578,7 +579,7 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
         <div
           onPointerDown={startTreeResize}
           className="absolute top-0 right-0 w-1 h-full cursor-col-resize touch-none hover:bg-hacker-accent/30 active:bg-hacker-accent/50 transition-colors"
-          title="Resize"
+          title={t("files.explorer.resize")}
         />
       </div>
 
@@ -586,10 +587,10 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
       <div className="flex-1 flex flex-col min-w-0 bg-hacker-bg">
         {!selectedPath ? (
           <div className="flex-1 flex items-center justify-center text-hacker-text-dim text-xs">
-            <span>Select a file to preview</span>
+            <span>{t("files.explorer.selectFile")}</span>
           </div>
         ) : loading ? (
-          <div className="flex-1 flex items-center justify-center text-hacker-text-dim text-xs">Loading...</div>
+          <div className="flex-1 flex items-center justify-center text-hacker-text-dim text-xs">{t("common.loading")}</div>
         ) : previewError ? (
           <div className="flex-1 flex items-center justify-center text-hacker-error text-xs p-4">{previewError}</div>
         ) : imageUrl ? (
@@ -608,24 +609,24 @@ export function FileExplorer({ project, onReferenceFile, on }: Props) {
               <div className="flex items-center gap-1">
                 {canEdit && !editMode && (
                   <button onClick={() => { setEditMode(true); setEditContent(fileContent.content); }}
-                    className="btn-hacker text-[10px] px-1.5 py-0.5 flex items-center gap-1" title="Edit file">
-                    <HolafIcon name="edit" size={10} /> EDIT
+                    className="btn-hacker text-[10px] px-1.5 py-0.5 flex items-center gap-1" title={t("files.explorer.editTitle")}>
+                    <HolafIcon name="edit" size={10} /> {t("files.explorer.edit")}
                   </button>
                 )}
                 {editMode && (
                   <>
                     <button onClick={handleSave} disabled={saving}
-                      className="btn-hacker text-[10px] px-1.5 py-0.5 flex items-center gap-1 text-hacker-accent" title="Save changes">
-                      <HolafIcon name="save" size={10} /> {saving ? "SAVING..." : "SAVE"}
+                      className="btn-hacker text-[10px] px-1.5 py-0.5 flex items-center gap-1 text-hacker-accent" title={t("files.explorer.saveTitle")}>
+                      <HolafIcon name="save" size={10} /> {saving ? t("files.explorer.saving") : t("files.explorer.save")}
                     </button>
                     <button onClick={() => { setEditMode(false); setEditContent(""); }}
-                      className="btn-hacker text-[10px] px-1.5 py-0.5 flex items-center gap-1" title="Cancel editing">
-                      <HolafIcon name="x" size={10} /> CANCEL
+                      className="btn-hacker text-[10px] px-1.5 py-0.5 flex items-center gap-1" title={t("files.explorer.cancelTitle")}>
+                      <HolafIcon name="x" size={10} /> {t("files.explorer.cancel")}
                     </button>
                   </>
                 )}
                 <button onClick={handleDownload}
-                  className="text-hacker-text-dim hover:text-hacker-accent" title="Download file">
+                  className="text-hacker-text-dim hover:text-hacker-accent" title={t("files.explorer.downloadFile")}>
                   <HolafIcon name="download" size={12} />
                 </button>
               </div>

@@ -85,7 +85,8 @@ export function sharedMemoryAuth(req: SharedMemoryRequest, res: Response, next: 
 
   res.status(401).json({
     error:
-      "Authentification requise : requête locale, en-tête 'Authorization: Bearer <agent token>' ou 'X-API-Key: <clé librarian>' valide.",
+      "Authentication required: local request, or a valid 'Authorization: Bearer <agent token>' header, or a valid 'X-API-Key: <librarian key>' header.",
+    code: "SHARED_MEMORY_AUTH_REQUIRED",
   });
 }
 
@@ -139,7 +140,10 @@ router.get(["/public/memories", "/memories"], async (req: SharedMemoryRequest, r
     const memories = await listMemories({ kind: "global" }, { includeSummaries: false });
     res.json({ memories });
   } catch (error: any) {
-    res.status(500).json({ error: error.message ?? "Erreur interne lors de la lecture des mémoires." });
+    res.status(500).json({
+      error: error.message ?? "Internal error while reading memories.",
+      code: "SHARED_MEMORY_READ_FAILED",
+    });
   }
 });
 
@@ -156,12 +160,18 @@ router.get(
       const entries = await listMemories({ kind: "global" }, { includeSummaries: true });
       const entry = entries.find((m) => m.id === idOrTitle || m.title === idOrTitle);
       if (!entry) {
-        res.status(404).json({ error: `Mémoire "${idOrTitle}" introuvable.` });
+        res.status(404).json({
+          error: `Memory "${idOrTitle}" not found.`,
+          code: "SHARED_MEMORY_NOT_FOUND",
+        });
         return;
       }
       res.json({ memory: entry });
     } catch (error: any) {
-      res.status(500).json({ error: error.message ?? "Erreur interne lors de la lecture de la mémoire." });
+      res.status(500).json({
+        error: error.message ?? "Internal error while reading the memory.",
+        code: "SHARED_MEMORY_READ_FAILED",
+      });
     }
   }
 );
@@ -183,17 +193,26 @@ router.put(
       // Validation : content requis, chaîne non vide après trim.
       const content = typeof body.content === "string" ? body.content : "";
       if (!content.trim()) {
-        res.status(400).json({ error: "'content' est requis et doit être une chaîne non vide." });
+        res.status(400).json({
+          error: "'content' is required and must be a non-empty string.",
+          code: "SHARED_MEMORY_CONTENT_REQUIRED",
+        });
         return;
       }
 
       // Garde-fou taille (~20 Ko) sur le contenu ET sur le corps total.
       if (Buffer.byteLength(content, "utf8") > MAX_CONTENT_BYTES) {
-        res.status(413).json({ error: "'content' dépasse la taille maximale de 20 Ko." });
+        res.status(413).json({
+          error: "'content' exceeds the maximum size of 20 KB.",
+          code: "SHARED_MEMORY_CONTENT_TOO_LARGE",
+        });
         return;
       }
       if (Buffer.byteLength(JSON.stringify(body), "utf8") > MAX_CONTENT_BYTES) {
-        res.status(413).json({ error: "Le corps de la requête dépasse la taille maximale de 20 Ko." });
+        res.status(413).json({
+          error: "Request body exceeds the maximum size of 20 KB.",
+          code: "SHARED_MEMORY_BODY_TOO_LARGE",
+        });
         return;
       }
 
@@ -201,7 +220,8 @@ router.put(
       const type = body.type === undefined ? "pattern" : body.type;
       if (typeof type !== "string" || !VALID_TYPES.includes(type as WritableMemoryType)) {
         res.status(400).json({
-          error: `'type' invalide (${JSON.stringify(type)}). Valeurs acceptées : preference | decision | pattern. Le type "summary" est réservé aux checkpoints internes.`,
+          error: `'type' invalid (${JSON.stringify(type)}). Accepted values: preference | decision | pattern. The "summary" type is reserved for internal checkpoints.`,
+          code: "SHARED_MEMORY_TYPE_INVALID",
         });
         return;
       }
@@ -218,7 +238,8 @@ router.put(
       }
       if (!title) {
         res.status(400).json({
-          error: "'title' est requis (ou doit pouvoir être dérivé d'une ligne non vide de 'content').",
+          error: "'title' is required (or must be derivable from a non-empty line of 'content').",
+          code: "SHARED_MEMORY_TITLE_REQUIRED",
         });
         return;
       }
@@ -230,7 +251,10 @@ router.put(
       // client) au lieu du 500 générique.
       const slug = title.slice(0, 120).toLowerCase().replace(/[^a-z0-9]+/g, "_");
       if (!slug || slug === "_") {
-        res.status(400).json({ error: "Titre sans caractère alphanumérique." });
+        res.status(400).json({
+          error: "Title has no alphanumeric character.",
+          code: "SHARED_MEMORY_TITLE_NOT_SLUGIFIABLE",
+        });
         return;
       }
 
@@ -244,7 +268,8 @@ router.put(
       if (tags.some((t) => t.toLowerCase().startsWith("external:"))) {
         res.status(400).json({
           error:
-            'Les tags commençant par "external:" sont réservés au serveur (traçabilité des écritures via clé externe) et ne peuvent pas être fournis par le client.',
+            'Tags starting with "external:" are reserved for the server (traceability of writes through an external key) and cannot be provided by the client.',
+          code: "SHARED_MEMORY_TAG_RESERVED",
         });
         return;
       }
@@ -259,7 +284,10 @@ router.put(
       });
 
       if (!result.ok) {
-        res.status(500).json({ error: `Échec de l'enregistrement de la mémoire "${title}".` });
+        res.status(500).json({
+          error: `Failed to save memory "${title}".`,
+          code: "SHARED_MEMORY_SAVE_FAILED",
+        });
         return;
       }
 
@@ -273,7 +301,10 @@ router.put(
         ...(extTag ? { taggedAs: extTag } : {}),
       });
     } catch (error: any) {
-      res.status(500).json({ error: error.message ?? "Erreur interne lors de l'écriture de la mémoire." });
+      res.status(500).json({
+        error: error.message ?? "Internal error while writing the memory.",
+        code: "SHARED_MEMORY_WRITE_FAILED",
+      });
     }
   }
 );
@@ -297,18 +328,28 @@ router.delete(
       switch (result.reason) {
         case "summary_protected":
           res.status(403).json({
-            error: `Suppression refusée : "${idOrTitle}" est un checkpoint de compaction (type 'summary'), géré automatiquement par l'extension compaction-checkpoint.`,
+            error: `Deletion refused: "${idOrTitle}" is a compaction checkpoint (type 'summary'), managed automatically by the compaction-checkpoint extension.`,
+            code: "SHARED_MEMORY_SUMMARY_PROTECTED",
           });
           return;
         case "not_found":
-          res.status(404).json({ error: `Mémoire "${idOrTitle}" introuvable.` });
+          res.status(404).json({
+            error: `Memory "${idOrTitle}" not found.`,
+            code: "SHARED_MEMORY_NOT_FOUND",
+          });
           return;
         default:
-          res.status(500).json({ error: `Échec de la suppression de "${idOrTitle}".` });
+          res.status(500).json({
+            error: `Failed to delete "${idOrTitle}".`,
+            code: "SHARED_MEMORY_DELETE_FAILED",
+          });
           return;
       }
     } catch (error: any) {
-      res.status(500).json({ error: error.message ?? "Erreur interne lors de la suppression de la mémoire." });
+      res.status(500).json({
+        error: error.message ?? "Internal error while deleting the memory.",
+        code: "SHARED_MEMORY_DELETE_FAILED",
+      });
     }
   }
 );
@@ -327,11 +368,15 @@ router.use((req: Request, res: Response) => {
   const firstSegment = req.path.split("/").filter(Boolean)[0] ?? "";
   if (firstSegment && !KNOWN_SEGMENTS.includes(firstSegment)) {
     res.status(501).json({
-      error: `Namespace "${firstSegment}" non implémenté. Seul "public" (alias du store global) est disponible en v1.`,
+      error: `Namespace "${firstSegment}" is not implemented. Only "public" (alias of the global store) is available in v1.`,
+      code: "SHARED_MEMORY_NAMESPACE_UNSUPPORTED",
     });
     return;
   }
-  res.status(404).json({ error: "Route inconnue. Voir docs/shared-memory-api.md." });
+  res.status(404).json({
+    error: "Unknown route. See docs/shared-memory-api.md.",
+    code: "SHARED_MEMORY_ROUTE_UNKNOWN",
+  });
 });
 
 export default router;

@@ -19,6 +19,9 @@ export const en = {
     closeRestore: "Close and restore to main window",
     preview: "Open preview",
     previewDisabled: "No preview available yet",
+    previewLabel: "PREVIEW",
+    // Header badge: number of projects streaming in the background.
+    bgStreaming: (n: number) => `${n} bg`,
     // Header FAMILIES: panels (PI/TERM/FILES/SKILLS) are grouped in their own
     // container, distinct from tools (preview, CBM, stats).
     panelsGroup: "PANELS",
@@ -36,7 +39,6 @@ export const en = {
     emptySubtitle: "Select or create a project to begin...",
     sessionActive: "Session active — type a message below to start",
     noModelSelected: "No model selected",
-    llmError: "LLM error — empty response (the process stopped). Try again or check the model/provider.",
     timeoutError: "Interrupted: no model response for 5 min",
     thoughtFor: (dur: string) => `thought for ${dur}`,
     // ── Provider errors + automatic retries (C1/C2/C4) ──
@@ -167,6 +169,13 @@ export const en = {
     compactionLabel: "Compaction",
     compactionFreed: (n: number) => `${n} tokens of context freed`,
     compactionSummaryLabel: "Summary",
+    // ── Label of the message sent to the MODEL when the user attaches files
+    //    WITHOUT typing any text (cf. utils/attachment-message.ts).
+    //    Function form (singular/plural): `names` = names joined by ", ".
+    attachmentsOnly: {
+      one: (names: string) => `[file attached without text: ${names}]`,
+      many: (names: string) => `[files attached without text: ${names}]`,
+    },
   },
   // ── Tool descriptions (C1) ──
   tools: {
@@ -213,6 +222,108 @@ export const en = {
     renderError: "RENDER ERROR",
     retry: "RETRY",
     deleteProject: (m: string) => `Failed to delete project: ${m}`,
+    deleteProjectDefault: "Failed to delete project",
+    unexpectedServerResponse: "Unexpected server response",
+    // ── Server errors, translated BY CODE (i18n/error-codes.ts) ──
+    // EN = the server's reference text (the backend speaks English).
+    server: {
+      provider: {
+        typeRequired: "type required",
+        typeInvalid: "Unknown provider type.",
+        typeImmutable: "type cannot be changed",
+        maxConcurrentInvalid: "maxConcurrentCalls must be an integer between 1 and 100000",
+        notFound: "Provider not found",
+        urlInvalid: "Invalid URL: only http/https URLs with a valid hostname are allowed.",
+        testBlockedPrivate:
+          "Blocked address: private, loopback and link-local addresses are not allowed for this provider type.",
+        testHttpError: "The provider responded with an HTTP error.",
+        keyMissing: "API key required for Google Gemini",
+        testFailed: "Connection to the provider failed (network, DNS or timeout).",
+      },
+      modelLibrary: {
+        modeRequired: "mode is required for enabled/config/routing",
+        modelUnknown: "Unknown model in library.",
+        modelFieldsRequired: "providerId and modelId required",
+        sourceProjectRequired: "sourceProjectId is required",
+        routingRequired: "routing is required",
+        noTargetProject: "No target project for this scope",
+        routingApplyFailed: "Failed to apply routing",
+      },
+      sharedMemory: {
+        authRequired:
+          "Authentication required: local request, or a valid 'Authorization: Bearer <agent token>' header, or a valid 'X-API-Key: <librarian key>' header.",
+        readFailed: "Internal error while reading memories.",
+        notFound: "Memory not found.",
+        contentRequired: "'content' is required and must be a non-empty string.",
+        contentTooLarge: "'content' exceeds the maximum size of 20 KB.",
+        bodyTooLarge: "Request body exceeds the maximum size of 20 KB.",
+        typeInvalid:
+          "'type' invalid. Accepted values: preference | decision | pattern. The \"summary\" type is reserved for internal checkpoints.",
+        titleRequired: "'title' is required (or must be derivable from a non-empty line of 'content').",
+        titleNotSlugifiable: "Title has no alphanumeric character.",
+        tagReserved:
+          'Tags starting with "external:" are reserved for the server (traceability of writes through an external key) and cannot be provided by the client.',
+        saveFailed: "Failed to save the memory.",
+        writeFailed: "Internal error while writing the memory.",
+        summaryProtected:
+          "Deletion refused: this is a compaction checkpoint (type 'summary'), managed automatically by the compaction-checkpoint extension.",
+        deleteFailed: "Failed to delete the memory.",
+        namespaceUnsupported:
+          'Namespace is not implemented. Only "public" (alias of the global store) is available in v1.',
+        routeUnknown: "Unknown route. See docs/shared-memory-api.md.",
+      },
+      agent: {
+        notConfigured: "Agent API not configured. Create an API key in Settings → API Keys.",
+        headerMissing: "Missing or invalid Authorization header. Use: Bearer <token>",
+        tokenInvalid: "Invalid agent token",
+      },
+      settings: {
+        alreadyUpToDate: "already up to date",
+        invalidTargetVersion: "invalid target version",
+        updateAckRequired: "breaking_changes_ack_required",
+        dockerhubUsernameRequired: "dockerhub_username_required",
+        dockerhubTokenRequired: "dockerhub_token_required",
+        dockerhubLoginFailed: "dockerhub_login_failed",
+        originsInvalid: "invalid_origin_list",
+        originsTooMany: "too_many_origins",
+        providerModelRequired: "provider and modelId required",
+        projectIdRequired: "projectId required",
+        thinkingLevelRequired: "level is required",
+        concurrencyMaxSlotsInvalid: "maxLLMSlots must be an integer between 1 and 100000",
+        concurrencyProviderMapInvalid: "providerMaxLLMSlots must be an object",
+        concurrencyProviderKeyInvalid: "providerMaxLLMSlots: invalid provider key",
+        concurrencyProviderSlotsInvalid:
+          "providerMaxLLMSlots override must be an integer between 1 and 100000",
+        concurrencyQueueTimeoutInvalid:
+          "queueTimeoutMs must be an integer between 5000 and 43200000",
+        concurrencyStreamSilenceInvalid:
+          "streamSilenceTimeoutMs must be 0 (unlimited) or an integer between 30000 and 86400000",
+        concurrencyAgentTimeoutInvalid:
+          "agentHardTimeoutMs must be an integer between 0 and 86400000",
+      },
+    },
+  },
+
+  // ── Panels (floating window titles + header switcher) ──
+  panels: {
+    pi: "PI",
+    terminal: "TERMINAL",
+    files: "FILES",
+    skills: "SKILLS",
+    short: {
+      pi: "PI",
+      terminal: "TERM",
+      files: "FILES",
+      skills: "SKILLS",
+    },
+    // LONG panel labels (LayoutRenderer slot selector + Layout tab) —
+    // formerly PANEL_LABELS in types.ts.
+    labels: {
+      pi: "PI (Chat)",
+      terminal: "Terminal",
+      files: "Files",
+      skills: "Skills",
+    },
   },
   newChatConfirm: {
     title: "NEW CONVERSATION",
@@ -220,6 +331,8 @@ export const en = {
     warning: "The current messages will be permanently lost. This action cannot be undone.",
   },
   settings: {
+    // Settings modal title (header).
+    title: "SETTINGS",
     tabs: {
       models: "Model Library",
       analysis: "Analysis Models",
@@ -231,9 +344,199 @@ export const en = {
       shortcuts: "Shortcuts",
       apiKeys: "API Keys",
     },
+    // “Clear” button of the model selectors (Analysis Models tab).
+    clear: "Clear",
+    // ── MCP (read-only, Extensions tab) ──
+    mcp: {
+      readOnly: "read-only",
+      none: "No MCP server configured",
+      disabled: "disabled",
+      directPrefix: "Tools reach the model only with",
+    },
+    // ── “Analysis Models” tab ──
+    analysis: {
+      visionModelAria: "Vision model",
+      title: "Analysis Models",
+      intro:
+        "Configure models used for file analysis (PDFs, images, audio, etc.). If a model is not set, the main conversation model will be used (or raw extraction for text-based files).",
+      visionModelTitle: "Vision Model",
+      visionModelDesc:
+        "Used for image analysis when the main model doesn't support vision",
+      noneUseMainModel: "— None (use main model) —",
+      noVisionModels:
+        "No vision-capable models found. Add a model with vision support in Model Library.",
+      visionModelsAvailable: (n: number) => `${n} vision model(s) available`,
+      audioModelTitle: "Audio / Transcription Model",
+      audioModelDesc: "Used for audio transcription (requires compatible service)",
+      notConfigured: "— Not configured —",
+      audioWhisperNote:
+        "Audio transcription requires a Whisper-compatible service. Coming soon.",
+      commitModelTitle: "Commit Message Model",
+      commitModelDesc: "Used for generating AI commit messages",
+      useDefaultModel: "— Use default model —",
+      librarianModelTitle: "Librarian Model",
+      librarianModelDesc:
+        "Used for documentation synthesis in the librarian service",
+      webclawTitle: "Webclaw Configuration",
+      webclawDesc: "Web scraping & search service for the librarian",
+      webclawUrlLabel: "URL",
+      tavilyTitle: "Tavily API Key",
+      tavilyDesc:
+        "Web search API for the librarian (used when Webclaw search is unavailable)",
+      // Save button of the Webclaw / Tavily blocks.
+      save: "SAVE",
+      apiKeyLabel: "API Key",
+      // “Get a free key at tavily.com (1000 searches/month free)” line: the
+      // domain is a link, hence two fragments around <a>.
+      tavilyFreeKeyPrefix: "Get a free key at",
+      tavilyFreeKeySuffix: "(1000 searches/month free)",
+      howItWorks: {
+        title: "How file analysis works",
+        pdfLabel: "PDFs & Text",
+        pdfDesc: "— Extracted directly, no model needed",
+        imagesLabel: "Images",
+        imagesDesc:
+          "— Sent to the main model if it supports vision, otherwise sent to the Vision Model above",
+        audioLabel: "Audio",
+        audioDesc: "— Requires a transcription service (not yet available)",
+        videoLabel: "Video",
+        videoDesc: "— Requires ffmpeg + transcription (not yet available)",
+      },
+    },
+    // ── “Extensions & Skills” tab ──
+    extensions: {
+      reloadHint:
+        "Extensions and skills are loaded when a Pi session starts. Changes require a session reload.",
+      reloadSession: "Reload session",
+      reloading: "Reloading…",
+      reloaded: "✓ Reloaded",
+      reloadError: "Failed to reload session",
+      subTabs: {
+        packages: "PACKAGES",
+        resources: "RESOURCES",
+      },
+      packagePlaceholder: "npm package or git URL (e.g. @pi/extension-memory)",
+      installing: "Installing...",
+      add: "ADD",
+      noPackages: "No packages installed yet.",
+      remove: "Remove",
+      unknownType: "unknown",
+      scopeProject: "project",
+      addError: "Failed to add package",
+      configPrefix: "Config:",
+      manualAddLabel: "Add a resource path manually:",
+      manualType: {
+        extension: "Extension",
+        skill: "Skill",
+        prompt: "Prompt",
+        theme: "Theme",
+      },
+    },
+    // ── Resource lists (Enable/Disable toggles) ──
+    resources: {
+      enable: "Enable",
+      disable: "Disable",
+      // Section headers per resource type (ResourceSection).
+      labels: {
+        extensions: "Extensions",
+        skills: "Skills",
+        prompts: "Prompts",
+        themes: "Themes",
+      },
+      // “No <type> configured” message: French needs a gendered wording, hence
+      // the internal table in fr.ts (EN = “No <type> configured”).
+      none: (type: string) => `No ${type} configured`,
+    },
+    // ── “API Keys” tab ──
+    apiKeys: {
+      namePlaceholder: "Key name (e.g. My Agent)",
+      deleteKey: "Delete key",
+      // Intro sentence: the `Authorization: Bearer <token>` code fragment is
+      // not translated, hence two pieces.
+      introPrefix:
+        "API keys allow external agents (OpenClaw, Hermes, custom scripts) to interact with Pi-Web. Use the token in the",
+      introSuffix: "header.",
+      create: "+ Create",
+      none: "No API keys yet. Create one to enable the agent API.",
+      reveal: "👁 Reveal",
+      created: (date: string) => `Created: ${date}`,
+      lastUsed: (date: string) => `Last used: ${date}`,
+    },
+    // ── Librarian API keys (section of the “API Keys” tab) ──
+    librarianKeys: {
+      namePlaceholder: "Agent name (e.g. openclaw)",
+      revokeKey: "Revoke key",
+      title: "Librarian API Keys",
+      description:
+        "API keys for external agents to access the librarian service (search, archive, library). Agents must send X-API-Key in ADDITION to their Bearer token on librarian routes.",
+      newKeyCreated: "✓ New key created — copy it now (shown only once):",
+      generate: "+ Generate",
+      noKeys: "No librarian API keys yet.",
+      created: (date: string) => `Created: ${date}`,
+    },
+    // ── “Shortcuts” tab ──
+    shortcuts: {
+      browserConflict: "Conflicts with a browser shortcut",
+      intro:
+        "List of keyboard shortcuts available in Pi-Web. Some shortcuts may conflict with the browser (see ⚠).",
+      categories: {
+        application: "Application",
+        chat: "Chat",
+        modals: "Modals",
+      },
+      desc: {
+        openSettings: "Open Settings",
+        toggleDebug: "Toggle debug overlay",
+        closeModalViewer: "Close modal / viewer / abort",
+        toggleDisplayDetail:
+          "Expand/collapse display details (thinking blocks, tool outputs, sub-agents)",
+        cycleThinking: "Cycle thinking level (off→high)",
+        sendMessage: "Send the message",
+        newLine: "New line in the message",
+        confirmSave: "Confirm / save",
+        closeModal: "Close the modal",
+      },
+      footer:
+        "💡 Shortcuts are hard-coded. A future version will let you customize them (see ROADMAP.md → \"Shortcuts tab in Settings\").",
+    },
+    // ── “Layout” tab ──
+    layout: {
+      defaultSlotOrder: "DEFAULT SLOT ORDER",
+      intro:
+        "Configure the layout for 2 and 3 active panels (4+ falls back to equal panes). Switch panels ON/OFF via the header buttons. Use the dropdown in each panel's header to swap modules.",
+      panels2: "2 PANELS",
+      panels3: "3 PANELS",
+      slotOrderHint:
+        "Order determines which panel goes in which position. Swap at runtime via dropdowns.",
+      resizeHint:
+        "Drag dividers between panels to resize. Sizes are saved per layout type.",
+      // Layout labels (key = layout type).
+      layouts: {
+        horizontal2: "◫ Side by side",
+        vertical2: "⬜ Stacked",
+        horizontal3: "◫◫◫ 3 columns",
+        vertical3: "3 rows",
+        top2Bottom1: "2 top / 1 bottom",
+        top1Bottom2: "1 top / 2 bottom",
+        left2Right1: "2 left / 1 right",
+        left1Right2: "1 left / 2 right",
+      },
+    },
     general: {
       title: "General",
       saveError: "Failed to save settings",
+      // ── HTTP Basic authentication of the web interface ──
+      auth: {
+        title: "WEB INTERFACE AUTHENTICATION",
+        description:
+          "Set credentials to protect the web interface with HTTP Basic Authentication. Leave empty to disable authentication.",
+        username: "Username",
+        password: "Password",
+        usernamePlaceholder: "admin",
+        // Password mask (identical in both languages).
+        passwordPlaceholder: "••••••••",
+        save: "SAVE CREDENTIALS",
+      },
       language: "Language",
       systemDefault: "System default",
       // ── Renamed setting (LOT 1): ex-thinkExpand → displayDetail — controls
@@ -275,6 +578,8 @@ export const en = {
         activeBackend: (backend: string) => `Active backend: ${backend}`,
         backendHint: 'On "Libry service", the librarian_search and librarian_archive tools and the automatic upkeep go through the Libry service. Reversible at any time: switching back to "Pi-Web (local)" is enough.',
         urlLabel: "Service URL",
+        // URL example (identical in both languages).
+        urlPlaceholder: "http://libry:3007",
         apiKeyLabel: "API Key",
         apiKeyHint: "Leave empty to keep the current key.",
         envManaged: "Managed by environment",
@@ -289,6 +594,8 @@ export const en = {
         description: "Origins allowed to access the API and the WebSocket (in addition to agent tokens and local connections). Leave empty to only use environment variables. Changes take effect immediately, no restart required.",
         add: "Add origin",
         remove: "Remove",
+        // URL example (identical in both languages).
+        placeholder: "https://pi.example.com",
         save: "SAVE",
         saving: "SAVING…",
         saved: "✓ SAVED",
@@ -308,7 +615,10 @@ export const en = {
     dockerhub: {
       title: "Docker Hub",
       username: "Username",
+      usernamePlaceholder: "username",
       token: "Access Token",
+      // Token prefix (identical in both languages).
+      tokenPlaceholder: "dckr_pat_••••••••",
       tokenHint: "Authenticates docker pull / compose pull run inside the container — avoids the « toomanyrequests » error (anonymous pull rate limit). Create an Access Token at:",
       connect: "CONNECT",
       connectedAs: (u: string) => `✓ Connected as ${u}`,
@@ -398,6 +708,11 @@ export const en = {
     download: "Download",
     loading: "Loading...",
     saved: "Saved",
+    // Copy buttons of the API keys (API Keys tab).
+    copied: "✓ Copied",
+    copy: "📋 Copy",
+    // Fallback when the server returns an error without a message.
+    requestFailed: "Failed",
     confirm: "Confirm",
     none: "None",
     on: "ON",
@@ -406,6 +721,10 @@ export const en = {
     zoomOut: "Zoom out",
     dialog: "Dialog",
     close: "Close",
+    // Floating window: dock the window back into the interface.
+    dock: "Dock",
+    openInNewWindow: "Open in new window",
+    detach: "Detach",
   },
 
   // ── Theme picker (ThemePicker) ──
@@ -483,6 +802,46 @@ export const en = {
       xhigh: "very high",
       max: "max",
     },
+    // ── Optional triage classifier (chat or System One) ──
+    // The System One explanation paragraph holds markup (<strong>,
+    // <code>clef</code>): it is split into fragments assembled by the
+    // component around the tags — same split as in FR.
+    classifier: {
+      typeAria: "Triage classifier type",
+      optionChat: "Chat — the model answers with a triage JSON",
+      optionSystemOne: "System One — native decision (choice + probability)",
+      noneLabel: "— None (heuristic triage) —",
+      systemOneModelLabel: "Decision model (System One)",
+      systemOneHint1: "The",
+      systemOneHint2: "decision",
+      systemOneHint3: "model (e.g.",
+      systemOneHint4:
+        "clef on Ollama Cloud, direct or via Switchy). It writes no text: it returns a category, a risk probability and a confidence in a single pass. Leave “none” to keep the heuristic triage.",
+      systemOneThreshold: "Confidence threshold (System One)",
+      systemOneThresholdHint:
+        "Lower = more decisions made by the model. A 4-option choice naturally has a low confidence; the risk threshold protects independently.",
+      chatModelLabel: "Chat classifier model",
+      // Type selector label (prefixed by 🔎 in the component).
+      typeLabel: "Optional triage classifier",
+      // System One model field header (prefixed by 🧩).
+      systemOneModelTitle: "Decision model (System One)",
+      // Help text under the chat classifier model selector.
+      chatHint:
+        "Optional cheap model for triage. Leave “none” to use the heuristic signal-based triage (always used as a fallback if the classifier fails).",
+    },
+    // ── Thresholds (sliders) of the routing modal ──
+    thresholds: {
+      reviewRiskTitle: "Review risk threshold",
+      reviewRiskHint: "Above this risk score, the task is forced into review.",
+      minConfidenceTitle: "Minimum confidence",
+      minConfidenceHint:
+        "Minimum confidence to accept a triage decision (otherwise standard fallback).",
+      // Slider bounds (0 % / 100 % values).
+      never: "0% (never)",
+      always: "100% (always)",
+      permissive: "0% (permissive)",
+      strict: "100% (strict)",
+    },
     // ── “Apply this routing to other projects” ──
     // Broad action that OVERWRITES configurations: explicit label, chosen
     // scope, numbered preview and mandatory confirmation.
@@ -497,6 +856,8 @@ export const en = {
       scopeLinked: "The current project and its linked sub-projects",
       scopeSelected: "Only the projects checked below",
       previewLoading: "Computing affected projects…",
+      // Marker of the source project (the one whose routing is copied).
+      currentBadge: "current",
       targetsTitle: (n: number) => `${n} project(s) will receive these settings:`,
       unchangedCount: (n: number) => `${n} project(s) will remain unchanged.`,
       skippedLine: (name: string) => `${name} — unchanged`,
@@ -587,10 +948,8 @@ export const en = {
     streaming: "Streaming",
     streamingStalled: "Streaming stalled",
     sessionActive: "Session active",
-    // update/updateBadge : conservés (bouton cbm + fallback du badge pi-agent).
-    update: "Update",
+    // updateBadge: pi-agent version badge fallback (cbm button: see updateNow).
     updateBadge: "new!",
-    updateCbm: "Update codebase-memory-mcp",
     // Hot update of the pi-agent SDK (UpdateAgentModal).
     updateConfirmTitle: "Update pi-agent?",
     updateConfirmBody: (latest: string, current: string) =>
@@ -630,6 +989,29 @@ export const en = {
     loadListFailed: "Failed to load designs",
     loadFailed: "Failed to load design",
     saveFailed: "Failed to save",
+    // Design editor toolbar
+    toolbar: {
+      back: "← Back",
+      backTitle: "Back to design list",
+      undo: "Undo",
+      redo: "Redo",
+      save: "Save",
+      preview: "Preview",
+      sendToChat: "Send design to chat",
+      export: "Export",
+      exportTitle: "Export HTML/CSS",
+    },
+    // HTML/CSS export modal
+    exportModal: {
+      title: "EXPORT DESIGN",
+      copiedHtml: "HTML copied!",
+      copiedCss: "CSS copied!",
+      copyFailed: "Failed to copy",
+      copyHtml: "Copy HTML",
+      copyCss: "Copy CSS",
+      downloadHtml: "Download .html",
+      documentTitle: "Exported Design",
+    },
   },
 
   // ── Welcome View ──
@@ -662,10 +1044,26 @@ export const en = {
   modelSwitch: {
     code: "Default model",
     harness: "ROUTING",
-    alwaysOn: "(always on)",
-    switchTo: (mode: string) => `Switch to ${mode}`,
-    enable: (mode: string) => `Enable ${mode}`,
-    disable: (mode: string) => `Disable ${mode}`,
+    // Tooltips of the capability pictograms (model list).
+    visionTitle: "Vision",
+    reasoningTitle: "Reasoning",
+    contextWindowTitle: "Context window",
+    // “Context too large” warning: the sentence holds a <strong>, hence three
+    // fragments assembled by the component (same split as in FR).
+    compactTooLarge1: "This model has a",
+    compactTooLarge2: "smaller context window",
+    compactTooLarge3: "than your current conversation size.",
+    // Compaction confirmation modal (“CONTEXT TOO LARGE”).
+    compactTitle: "CONTEXT TOO LARGE",
+    currentContext: "Current context:",
+    newWindow: "New model's window:",
+    compactAdvice:
+      "You can compact the conversation first to fit within the smaller window, preserving key information.",
+    compactAndSwitch: "COMPACT & SWITCH",
+    // Error thrown when no project is active while saving the routing.
+    noActiveProject: "No active project",
+    // Empty state of the dropdown menu (model list).
+    noModels: "No models configured",
     thinkingByModel: "Default thinking level for this model",
     thinkingDefault: "— Default —",
     // Single header control: ROUTING switch + model selector.
@@ -834,6 +1232,10 @@ export const en = {
     linkedSelectedCount: (n: number) => `${n} project(s) selected — minimum 2`,
     linkedNoCandidates: "No local projects available to link (create the sub-projects first).",
     namePlaceholder: "(name)",
+    inputNamePlaceholder: "my-awesome-project",
+    sshUserPlaceholder: "root",
+    gitRemotePlaceholder: "https://github.com/user/repo.git",
+    gitBranchPlaceholder: "main",
     sshConfiguration: "SSH CONFIGURATION",
     host: "Host",
     port: "Port",
@@ -858,6 +1260,26 @@ export const en = {
     errGitRemoteRequired: "Git remote URL is required",
     createFailed: "Failed to create project",
     conflictWarning: (dir: string) => `The directory "${dir}" is not empty. Cloning a repository here may cause conflicts.`,
+  },
+
+  // ── Delete Project ──
+  deleteProject: {
+    title: "DELETE PROJECT",
+    localProject: "📁 Local project",
+    remoteProject: "🌐 Remote project",
+    project: "📁 Project",
+    intro: "This action will remove the project from Pi-Web.",
+    chooseCarefully: "Choose carefully:",
+    chooseCarefullyRest: "you can keep the files or delete them permanently.",
+    remoteNotAffected: "Remote content will NOT be affected",
+    remoteNotAffectedRest: "(GitHub repos, SSH servers, SMB shares remain untouched).",
+    cancel: "CANCEL",
+    deleteKeepFiles: "Delete project",
+    keepFilesSuffix: "— keep files",
+    deleteWithFiles: "Delete project + files",
+    permanentSuffix: "— permanent",
+    remoteSafetyNote:
+      "💡 Remote content is always preserved. Only the local project configuration is removed.",
   },
 
   // ── Commit & Push ──
@@ -896,6 +1318,14 @@ export const en = {
     deletedCount: (n: number) => `${n} deleted`,
     aiGenerated: "✓ AI generated",
     aiGenerate: "Generate with AI",
+    aiFallback: "AI could not generate a message. Using default.",
+    subjectRequired: "Subject is required",
+    // Per-repo result (linked project) + AI generation
+    linkedResultCount: (count: number, ahead: number) =>
+      `${count} change(s) · ahead ${ahead}`,
+    noModel: "No model configured — add one in Model Library",
+    generatingWith: (provider: string, modelId: string) =>
+      `Generating commit message with ${provider}/${modelId}...`,
     cancel: "CANCEL",
   },
 
@@ -935,6 +1365,7 @@ export const en = {
     fetchReasonOther: "the check failed",
     fetchFailed: (reason: string) => `Not verified — ${reason}`,
     pushTitle: "Stage all → commit → push",
+    pullTitle: "git pull",
     ahead: (n: number) => `${n} ahead`,
     behind: (n: number) => `${n} behind`,
     modified: (n: number) => `${n} modified`,
@@ -978,6 +1409,63 @@ export const en = {
     credentialsSaved: "Credentials saved — click PUSH to retry",
     authLimitReached: (max: number) =>
       `credentials were asked ${max} times without success: check the message above (wrong token, SSH remote, network) before trying again`,
+    // "GIT AUTHENTICATION REQUIRED" modal
+    auth: {
+      title: "GIT AUTHENTICATION REQUIRED",
+      intro:
+        "The remote repository requires authentication. Enter your credentials to enable push/pull operations.",
+      usernameRequired: "Both username and token are required",
+      saveFailed: "Failed to save credentials",
+      githubHint1: "GitHub requires a",
+      githubPat: "Personal Access Token (PAT)",
+      githubHint2: "instead of your password. Create one at",
+      githubHint3: "(select",
+      githubScopeRepo: "repo",
+      githubHint4: "scope).",
+      gitlabHint1: "GitLab requires an",
+      gitlabToken: "Access Token",
+      gitlabHint2: "instead of your password. Create one at",
+      gitlabHint3: "(select",
+      gitlabScope: "write_repository",
+      gitlabHint4: "scope).",
+      otherHint1: "Most git hosts require a",
+      otherToken: "token",
+      otherHint2: "instead of your account password for HTTPS authentication.",
+      credsHint1:
+        "Credentials are saved encrypted (AES-256-GCM) in Pi-Web's data volume (",
+      credsFile: ".data/credentials.enc",
+      credsHint2:
+        ") — never in the repository and never in the remote URL. Use “Forget credentials” in the Git panel to delete them.",
+      sshRemote1: "This repository uses an",
+      sshRemoteSsh: "SSH",
+      sshRemote2: "remote (",
+      sshRemote3: ").",
+      sshTokenHint:
+        "A token can only be used over HTTPS. Switch the remote first, then save your token:",
+      usernameLabel: "USERNAME",
+      passwordLabel: "PASSWORD / TOKEN",
+      placeholderGithubUser: "your-github-username",
+      placeholderGitlabUser: "your-gitlab-username",
+      placeholderUser: "username",
+      placeholderToken: "token or password",
+      patHint1: "Use a PAT with",
+      patScopeRepo: "repo",
+      patHint2: "scope — classic or fine-grained.",
+      cancel: "CANCEL",
+      save: "SAVE",
+      saving: "SAVING...",
+    },
+    // "GIT IDENTITY REQUIRED" modal
+    identity: {
+      title: "GIT IDENTITY REQUIRED",
+      intro:
+        "Git needs your name and email to create commits. This will be saved in the repository config.",
+      nameEmailRequired: "Both name and email are required",
+      saveFailed: "Failed to set identity",
+      nameLabel: "NAME",
+      emailLabel: "EMAIL",
+      save: "SAVE & RETRY",
+    },
   },
 
   // ── SKILLS panel (list + SKILL.md editor) ──
@@ -1024,8 +1512,51 @@ export const en = {
   },
 
   // ── Terminal ──
+  terminal: {
+    selectProject: "Select a project to open terminal...",
+    processExited: (code: number) => `[Process exited with code ${code}]`,
+    autoRestarting: "[Auto-restarting terminal...]",
+  },
 
   // ── File Explorer ──
+  files: {
+    title: "FILES",
+    explorer: {
+      selectProject: "Select a project to browse files...",
+      selectFile: "Select a file to preview",
+      referenceInPrompt: "Reference this file in next prompt",
+      refLabel: "Ref",
+      selectAll: "Select all files",
+      upload: "Upload files",
+      downloadSelected: "Download selected",
+      downloadFile: "Download file",
+      refresh: "Refresh",
+      selectedCount: (n: number) => `${n} selected`,
+      clear: "CLEAR",
+      resize: "Resize",
+      edit: "EDIT",
+      editTitle: "Edit file",
+      save: "SAVE",
+      saving: "SAVING...",
+      saveTitle: "Save changes",
+      cancel: "CANCEL",
+      cancelTitle: "Cancel editing",
+      browseFailed: "Failed to browse",
+      loadFileFailed: "Failed to load file",
+      saveFailed: "Save failed",
+      uploadFailed: "Upload failed",
+    },
+    browser: {
+      refresh: "Refresh",
+      empty: "Empty directory",
+      folderNamePlaceholder: "folder name...",
+      newFolder: "New Folder",
+      selected: "Selected",
+      navigateToPick: "Navigate to pick",
+      browseFailed: "Failed to browse directory",
+      createFolderFailed: "Failed to create folder",
+    },
+  },
 
   // ── Memory (Lot M3) ──
   memory: {

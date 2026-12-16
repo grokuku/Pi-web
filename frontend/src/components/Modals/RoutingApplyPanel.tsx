@@ -233,7 +233,7 @@ export function RoutingApplyPanel({ projectId, routing, onClose, onApplied }: Pr
               />
               <span className="truncate">{c.name}</span>
               {c.isSource && (
-                <span className="text-[9px] text-hacker-accent font-mono ml-auto shrink-0">courant</span>
+                <span className="text-[9px] text-hacker-accent font-mono ml-auto shrink-0">{t("routingModal.apply.currentBadge")}</span>
               )}
             </label>
           ))}

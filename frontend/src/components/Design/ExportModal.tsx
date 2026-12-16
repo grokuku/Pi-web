@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react";
 import { HolafIcon } from "../icons/HolafIcon";
+import { useTranslation } from "../../i18n";
 
 interface ExportModalProps {
   html: string;
@@ -8,29 +9,30 @@ interface ExportModalProps {
 }
 
 export function ExportModal({ html, css, onClose }: ExportModalProps) {
+  const { t } = useTranslation();
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
   const handleCopyHtml = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(html);
-      setCopyFeedback("HTML copied!");
+      setCopyFeedback(t("design.exportModal.copiedHtml"));
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch {
-      setCopyFeedback("Failed to copy");
+      setCopyFeedback(t("design.exportModal.copyFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
-  }, [html]);
+  }, [html, t]);
 
   const handleCopyCss = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(css);
-      setCopyFeedback("CSS copied!");
+      setCopyFeedback(t("design.exportModal.copiedCss"));
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch {
-      setCopyFeedback("Failed to copy");
+      setCopyFeedback(t("design.exportModal.copyFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
-  }, [css]);
+  }, [css, t]);
 
   const handleDownload = useCallback(() => {
     const fullHtml = `<!DOCTYPE html>
@@ -38,7 +40,7 @@ export function ExportModal({ html, css, onClose }: ExportModalProps) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Exported Design</title>
+  <title>${t("design.exportModal.documentTitle")}</title>
   <style>
 ${css}
   </style>
@@ -54,7 +56,7 @@ ${html}
     a.download = "design-export.html";
     a.click();
     URL.revokeObjectURL(url);
-  }, [html, css]);
+  }, [html, css, t]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
@@ -62,12 +64,12 @@ ${html}
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-hacker-border shrink-0">
           <h2 className="text-sm font-bold text-hacker-accent tracking-wider">
-            EXPORT DESIGN
+            {t("design.exportModal.title")}
           </h2>
           <button
             onClick={onClose}
             className="p-1 text-hacker-text-dim hover:text-hacker-accent transition-colors"
-            title="Close"
+            title={t("common.close")}
           >
             <HolafIcon name="x" size={18} />
           </button>
@@ -116,27 +118,27 @@ ${html}
             className="btn-hacker text-xs px-3 py-1.5 flex items-center gap-1"
           >
             <HolafIcon name="copy" size={14} />
-            Copy HTML
+            {t("design.exportModal.copyHtml")}
           </button>
           <button
             onClick={handleCopyCss}
             className="btn-hacker text-xs px-3 py-1.5 flex items-center gap-1"
           >
             <HolafIcon name="copy" size={14} />
-            Copy CSS
+            {t("design.exportModal.copyCss")}
           </button>
           <button
             onClick={handleDownload}
             className="btn-hacker text-xs px-3 py-1.5 flex items-center gap-1"
           >
             <HolafIcon name="download" size={14} />
-            Download .html
+            {t("design.exportModal.downloadHtml")}
           </button>
           <button
             onClick={onClose}
             className="btn-hacker text-xs px-3 py-1.5"
           >
-            Close
+            {t("common.close")}
           </button>
         </div>
       </div>

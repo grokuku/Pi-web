@@ -16,7 +16,7 @@ import { ToolCallTimer } from "./ToolCallTimer";
 import { buildToolSummaryFromCall, formatToolDuration, type UnavailableToolKind, type ToolSummaryLabels } from "../../utils/toolSummaries";
 import { countContentLines, extractSubagentResults, firstResultHeading, isSubagentResultFailed, resultBodyForMarkdown, subagentStatusLabelKey } from "../../utils/subagent-result";
 import { readDisplayDetailExpanded, writeDisplayDetailExpanded, subscribeDisplayDetail } from "../../utils/display-detail";
-import { buildUserMessageText } from "../../utils/attachment-message";
+import { attachmentLabelParts, buildUserMessageText } from "../../utils/attachment-message";
 import { useTranslation } from "../../i18n";
 import { pushOverlay, popOverlay, isTopOverlay } from "../../hooks/useOverlayStack";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -1154,7 +1154,14 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     //    libellé, le seul texte du message user était le bloc de références
     //    techniques, que le modèle lit comme un message vide et commente avant
     //    de traiter le fichier. Les `id` des refs sont conservés (analyze_file).
-    const fullMessage = buildUserMessageText(text, attachmentRefs, formatFileSize);
+    //    Le libellé est traduit ICI (le module attachment-message est pur et ne
+    //    peut pas appeler useTranslation) : on lui injecte le `t` résolu.
+    const fullMessage = buildUserMessageText(
+      text,
+      attachmentRefs,
+      formatFileSize,
+      attachmentLabelParts(t),
+    );
     if (!fullMessage) return;
     if (!text.trim() && attachmentRefs.length === 0) return;
     setError("");

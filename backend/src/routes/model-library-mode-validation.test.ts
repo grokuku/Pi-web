@@ -70,7 +70,8 @@ describe("PUT /api/model-library/projects/:projectId/mode — champs harness", (
       for (const field of ["enabled", "config", "routing"]) {
         const res = await putMode({ ...(mode ? { mode } : {}), [field]: field === "enabled" ? true : {} });
         expect(res.status).toBe(400);
-        expect(res.body.error).toBe("mode requis pour enabled/config/routing");
+        expect(res.body.error).toBe("mode is required for enabled/config/routing");
+        expect(res.body.code).toBe("MODEL_LIBRARY_MODE_REQUIRED");
       }
     }
     expect(modelLibraryMock.loadModelLibrary).not.toHaveBeenCalled();

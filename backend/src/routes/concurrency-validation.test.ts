@@ -76,3 +76,31 @@ describe("validateConcurrencyPayload — rejets", () => {
     expect(expectError({ queueTimeoutMs: "600000" })).toMatch(/queueTimeoutMs/);
   });
 });
+
+describe("validateConcurrencyPayload — code d'erreur stable (doctrine docs/api-errors.md)", () => {
+  const codeOf = (body: unknown) => {
+    const parsed = validateConcurrencyPayload(body);
+    return (parsed as { code?: string }).code;
+  };
+
+  it("chaque refus porte un code MAJUSCULES_TIRETS_BAS préfixé SETTINGS_CONCURRENCY_", () => {
+    expect(codeOf({ maxLLMSlots: 0 })).toBe("SETTINGS_CONCURRENCY_MAX_SLOTS_INVALID");
+    expect(codeOf({ providerMaxLLMSlots: "oops" })).toBe("SETTINGS_CONCURRENCY_PROVIDER_MAP_INVALID");
+    expect(codeOf(JSON.parse('{"providerMaxLLMSlots":{"__proto__":5}}'))).toBe(
+      "SETTINGS_CONCURRENCY_PROVIDER_KEY_INVALID",
+    );
+    expect(codeOf({ providerMaxLLMSlots: { deepseek: 0 } })).toBe(
+      "SETTINGS_CONCURRENCY_PROVIDER_SLOTS_INVALID",
+    );
+    expect(codeOf({ queueTimeoutMs: 1_000 })).toBe("SETTINGS_CONCURRENCY_QUEUE_TIMEOUT_INVALID");
+    expect(codeOf({ streamSilenceTimeoutMs: 1 })).toBe("SETTINGS_CONCURRENCY_STREAM_SILENCE_INVALID");
+    expect(codeOf({ agentHardTimeoutMs: -1 })).toBe("SETTINGS_CONCURRENCY_AGENT_TIMEOUT_INVALID");
+  });
+
+  it("le texte de référence reste en anglais (aucun « illimité » résiduel)", () => {
+    const parsed = validateConcurrencyPayload({ streamSilenceTimeoutMs: 1 });
+    const err = (parsed as { error: string }).error;
+    expect(err).toContain("(unlimited)");
+    expect(err).not.toContain("illimité");
+  });
+});

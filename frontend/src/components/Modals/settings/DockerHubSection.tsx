@@ -88,7 +88,7 @@ function DockerHubSection() {
             type="text"
             value={dhUsername}
             onChange={e => setDhUsername(e.target.value)}
-            placeholder="username"
+            placeholder={t("settings.dockerhub.usernamePlaceholder")}
             className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
           />
         </div>
@@ -99,7 +99,7 @@ function DockerHubSection() {
             value={dhToken}
             onChange={e => setDhToken(e.target.value)}
             onKeyDown={e => e.key === "Enter" && connectDockerHub()}
-            placeholder="dckr_pat_••••••••"
+            placeholder={t("settings.dockerhub.tokenPlaceholder")}
             className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
           />
         </div>

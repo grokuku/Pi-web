@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { copyToClipboard } from "../../../utils/clipboard";
+import { useTranslation } from "../../../i18n";
 import LibrarianKeysSection from "./LibrarianKeysSection";
 import DockerHubSection from "./DockerHubSection";
 
@@ -20,6 +21,7 @@ interface ApiKey {
 // navigator.clipboard + fallback execCommand pour le http LAN non sécurisé).
 
 function ApiKeysTab() {
+  const { t } = useTranslation();
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [newName, setNewName] = useState("");
   const [revealedTokens, setRevealedTokens] = useState<Record<string, string>>({});
@@ -79,8 +81,9 @@ function ApiKeysTab() {
   return (
     <div className="p-3 space-y-3">
       <div className="text-xs text-hacker-text-dim">
-        API keys allow external agents (OpenClaw, Hermes, custom scripts) to interact with Pi-Web.
-        Use the token in the <code className="text-hacker-accent">Authorization: Bearer &lt;token&gt;</code> header.
+        {t("settings.apiKeys.introPrefix")}{" "}
+        <code className="text-hacker-accent">Authorization: Bearer &lt;token&gt;</code>{" "}
+        {t("settings.apiKeys.introSuffix")}
       </div>
 
       {error && (
@@ -96,7 +99,7 @@ function ApiKeysTab() {
           value={newName}
           onChange={e => setNewName(e.target.value)}
           onKeyDown={e => e.key === "Enter" && handleCreate()}
-          placeholder="Key name (e.g. My Agent)"
+          placeholder={t("settings.apiKeys.namePlaceholder")}
           className="flex-1 bg-hacker-bg border border-hacker-border px-3 py-1.5 text-xs text-hacker-text-bright focus:outline-none focus:border-hacker-accent"
         />
         <button
@@ -104,14 +107,14 @@ function ApiKeysTab() {
           disabled={!newName.trim()}
           className="btn-hacker text-xs px-4 py-1.5 disabled:opacity-30"
         >
-          + Create
+          {t("settings.apiKeys.create")}
         </button>
       </div>
 
       {/* Key list */}
       {keys.length === 0 ? (
         <div className="text-hacker-text-dim text-xs italic py-4 text-center border border-hacker-border">
-          No API keys yet. Create one to enable the agent API.
+          {t("settings.apiKeys.none")}
         </div>
       ) : (
         <div className="space-y-1.5">
@@ -123,7 +126,7 @@ function ApiKeysTab() {
                 <button
                   onClick={() => handleDelete(k.id)}
                   className="text-hacker-text-dim hover:text-hacker-error text-xs"
-                  title="Delete key"
+                  title={t("settings.apiKeys.deleteKey")}
                 >
                   🗑
                 </button>
@@ -140,7 +143,7 @@ function ApiKeysTab() {
                       onClick={() => handleCopy(revealedTokens[k.id], k.id)}
                       className="text-xs text-hacker-accent hover:text-hacker-text-bright shrink-0"
                     >
-                      {copiedId === k.id ? "✓ Copied" : "📋"}
+                      {copiedId === k.id ? t("common.copied") : "📋"}
                     </button>
                   </>
                 ) : (
@@ -155,7 +158,7 @@ function ApiKeysTab() {
                         onClick={() => handleReveal(k.id)}
                         className="text-xs text-hacker-text-dim hover:text-hacker-accent shrink-0"
                       >
-                        👁 Reveal
+                        {t("settings.apiKeys.reveal")}
                       </button>
                     )}
                   </>
@@ -163,9 +166,9 @@ function ApiKeysTab() {
               </div>
 
               <div className="flex gap-4 mt-1 text-[11px] text-hacker-text-dim">
-                <span>Created: {new Date(k.createdAt).toLocaleDateString()}</span>
+                <span>{t("settings.apiKeys.created", new Date(k.createdAt).toLocaleDateString())}</span>
                 {k.lastUsedAt && (
-                  <span>Last used: {new Date(k.lastUsedAt).toLocaleDateString()}</span>
+                  <span>{t("settings.apiKeys.lastUsed", new Date(k.lastUsedAt).toLocaleDateString())}</span>
                 )}
               </div>
             </div>

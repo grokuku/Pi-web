@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect } from "react";
 import { copyToClipboard } from "../../../utils/clipboard";
+import { useTranslation } from "../../../i18n";
 
 // ── Librarian API keys — section autonome, rendue dans l'onglet API Keys ──
 // (déplacée depuis l'onglet « Modèles d'analyse » : toutes les clés API de
 // l'application doivent être gérées au même endroit)
 function LibrarianKeysSection() {
+  const { t } = useTranslation();
   const [libKeys, setLibKeys] = useState<Array<{ id: string; key: string; name: string; createdAt: string }>>([]);
   const [libNewKeyName, setLibNewKeyName] = useState("");
   const [libCreatedKey, setLibCreatedKey] = useState<string | null>(null);
@@ -30,7 +32,7 @@ function LibrarianKeysSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: libNewKeyName.trim() }),
       });
-      if (!res.ok) throw new Error((await res.json()).error || "Failed");
+      if (!res.ok) throw new Error((await res.json()).error || t("common.requestFailed"));
       const created = await res.json();
       setLibCreatedKey(created.key);
       setLibNewKeyName("");
@@ -47,7 +49,7 @@ function LibrarianKeysSection() {
       // l'API (l'ancien envoi de la valeur masquée ne pouvait jamais matcher
       // le secret complet côté serveur → 404 systématique).
       const res = await fetch(`/api/librarian/keys/${encodeURIComponent(id)}`, { method: "DELETE" });
-      if (!res.ok) throw new Error((await res.json()).error || "Failed");
+      if (!res.ok) throw new Error((await res.json()).error || t("common.requestFailed"));
       await loadLibKeys();
     } catch (e: any) {
       setLibKeyError(e.message);
@@ -61,11 +63,10 @@ function LibrarianKeysSection() {
       <div className="flex items-center justify-between mb-2">
         <div>
           <div className="text-xs font-bold text-hacker-text-bright flex items-center gap-1.5">
-            <span>📚</span> Librarian API Keys
+            <span>📚</span> {t("settings.librarianKeys.title")}
           </div>
           <div className="text-[10px] text-hacker-text-dim mt-0.5">
-            API keys for external agents to access the librarian service (search, archive, library).
-            Agents must send X-API-Key in ADDITION to their Bearer token on librarian routes.
+            {t("settings.librarianKeys.description")}
           </div>
         </div>
       </div>
@@ -80,7 +81,7 @@ function LibrarianKeysSection() {
       {/* Clé fraîchement créée (affichée une seule fois) */}
       {libCreatedKey && (
         <div className="border border-hacker-accent/40 bg-hacker-accent/5 p-2 mb-2 rounded">
-          <div className="text-[11px] text-hacker-accent mb-1">✓ New key created — copy it now (shown only once):</div>
+          <div className="text-[11px] text-hacker-accent mb-1">{t("settings.librarianKeys.newKeyCreated")}</div>
           <div className="flex items-center gap-2">
             <code className="text-hacker-text-bright text-xs bg-hacker-bg px-2 py-1 flex-1 truncate select-text">
               {libCreatedKey}
@@ -94,7 +95,7 @@ function LibrarianKeysSection() {
               }}
               className="text-xs text-hacker-accent hover:text-hacker-text-bright shrink-0"
             >
-              {libKeyCopied ? "✓ Copied" : "📋 Copy"}
+              {libKeyCopied ? t("common.copied") : t("common.copy")}
             </button>
             <button
               onClick={() => setLibCreatedKey(null)}
@@ -112,7 +113,7 @@ function LibrarianKeysSection() {
           value={libNewKeyName}
           onChange={e => setLibNewKeyName(e.target.value)}
           onKeyDown={e => e.key === "Enter" && createLibKey()}
-          placeholder="Agent name (e.g. openclaw)"
+          placeholder={t("settings.librarianKeys.namePlaceholder")}
           className="flex-1 bg-hacker-bg border border-hacker-border text-hacker-text-bright text-xs px-3 py-1.5 rounded focus:border-hacker-accent outline-none"
         />
         <button
@@ -120,14 +121,14 @@ function LibrarianKeysSection() {
           disabled={!libNewKeyName.trim()}
           className="btn-hacker text-xs px-4 py-1.5 disabled:opacity-30"
         >
-          + Generate
+          {t("settings.librarianKeys.generate")}
         </button>
       </div>
 
       {/* Liste des clés */}
       {libKeys.length === 0 ? (
         <div className="text-hacker-text-dim text-xs italic py-2 text-center border border-hacker-border">
-          No librarian API keys yet.
+          {t("settings.librarianKeys.noKeys")}
         </div>
       ) : (
         <div className="space-y-1.5">
@@ -138,7 +139,7 @@ function LibrarianKeysSection() {
                 <button
                   onClick={() => deleteLibKey(k.id)}
                   className="text-hacker-text-dim hover:text-hacker-error text-xs"
-                  title="Revoke key"
+                  title={t("settings.librarianKeys.revokeKey")}
                 >
                   🗑
                 </button>
@@ -149,7 +150,7 @@ function LibrarianKeysSection() {
                 </code>
               </div>
               <div className="text-[11px] text-hacker-text-dim mt-1">
-                Created: {new Date(k.createdAt).toLocaleDateString()}
+                {t("settings.librarianKeys.created", new Date(k.createdAt).toLocaleDateString())}
               </div>
             </div>
           ))}

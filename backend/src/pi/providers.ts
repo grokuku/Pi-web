@@ -1167,6 +1167,13 @@ export interface ProviderTestResult {
   ok: boolean;
   models: DiscoveredModel[];
   error?: string;
+  /**
+   * Code stable de l'échec (additif, le texte reste dans `error`) : l'interface
+   * traduit par CODE si elle le connaît, sinon elle affiche `error` tel quel.
+   * `PROVIDER_TEST_BLOCKED_PRIVATE` | `PROVIDER_TEST_HTTP_ERROR` |
+   * `PROVIDER_KEY_MISSING` | `PROVIDER_TEST_FAILED`.
+   */
+  code?: string;
   /** Durée réelle du test (ms) — affichée par l'UI (« 1,2 s »). */
   durationMs: number;
 }
@@ -1191,7 +1198,7 @@ export async function testProviderConnection(
 async function runConnectionTest(
   provider: ProviderConfig,
   persist: boolean
-): Promise<{ ok: boolean; models: DiscoveredModel[]; error?: string }> {
+): Promise<{ ok: boolean; models: DiscoveredModel[]; error?: string; code?: string }> {
   const preset = PROVIDER_PRESETS[provider.type];
   const baseUrl = provider.baseUrl || preset.defaultBaseUrl;
   const apiKey = provider.apiKey || (provider.type === "ollama" ? "ollama" : undefined);
@@ -1210,7 +1217,12 @@ async function runConnectionTest(
       const resp = await fetch(`${baseUrl}/models`, { headers, signal: AbortSignal.timeout(10000) });
       if (!resp.ok) {
         const text = await resp.text().catch(() => "");
-        return { ok: false, models: [], error: `HTTP ${resp.status}: ${text.slice(0, 200)}` };
+        return {
+          ok: false,
+          models: [],
+          error: `HTTP ${resp.status}: ${text.slice(0, 200)}`,
+          code: "PROVIDER_TEST_HTTP_ERROR",
+        };
       }
 
       const data = await resp.json();
@@ -1239,11 +1251,23 @@ async function runConnectionTest(
       ];
     } else if (provider.type === "google") {
       // Google Gemini API
-      if (!apiKey) return { ok: false, models: [], error: "API key required for Google Gemini" };
+      if (!apiKey) {
+        return {
+          ok: false,
+          models: [],
+          error: "API key required for Google Gemini",
+          code: "PROVIDER_KEY_MISSING",
+        };
+      }
 
       const resp = await fetch(`${baseUrl}/models?key=${apiKey}`, { signal: AbortSignal.timeout(10000) });
       if (!resp.ok) {
-        return { ok: false, models: [], error: `HTTP ${resp.status}` };
+        return {
+          ok: false,
+          models: [],
+          error: `HTTP ${resp.status}`,
+          code: "PROVIDER_TEST_HTTP_ERROR",
+        };
       }
 
       const data = await resp.json();
@@ -1296,6 +1320,6 @@ async function runConnectionTest(
       });
     }
 
-    return { ok: false, models: [], error: e.message };
+    return { ok: false, models: [], error: e.message, code: "PROVIDER_TEST_FAILED" };
   }
 }

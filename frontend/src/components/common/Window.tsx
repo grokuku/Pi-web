@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { HolafIcon } from "../icons/HolafIcon";
+import { useTranslation } from "../../i18n";
 
 // ── Persisted window geometry ──
 interface WindowGeometry {
@@ -68,6 +69,7 @@ interface Props {
 }
 
 export function Window({ id, title, icon, children, onClose, onDock, defaultW = 800, defaultH = 600, className = "" }: Props) {
+  const { t } = useTranslation();
   const savedRaw = loadGeometry(id);
   const saved = savedRaw ? {
     x: savedRaw.x,
@@ -193,10 +195,10 @@ export function Window({ id, title, icon, children, onClose, onDock, defaultW = 
           <span className="font-bold tracking-wide">{title}</span>
         </div>
         <div className="flex items-center gap-1">
-          <button onClick={onDock} className="p-1 text-hacker-text-dim hover:text-hacker-accent" title="Réintégrer">
+          <button onClick={onDock} className="p-1 text-hacker-text-dim hover:text-hacker-accent" title={t('common.dock')}>
             <HolafIcon name="minimize" size={12} />
           </button>
-          <button onClick={handleClose} className="p-1 text-hacker-text-dim hover:text-hacker-error" title="Fermer">
+          <button onClick={handleClose} className="p-1 text-hacker-text-dim hover:text-hacker-error" title={t('common.close')}>
             <HolafIcon name="x" size={12} />
           </button>
         </div>

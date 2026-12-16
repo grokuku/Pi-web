@@ -221,7 +221,7 @@ export function CommitPushModal({ project, notifyProjectId, onClose, onDone }: P
         setSubject(data.aiMessage.subject);
         setBody(data.aiMessage.body);
       } else {
-        setError("AI could not generate a message. Using default.");
+        setError(t("commitPush.aiFallback"));
       }
     } catch (err: any) {
       setError(err.message);
@@ -233,7 +233,7 @@ export function CommitPushModal({ project, notifyProjectId, onClose, onDone }: P
   // ── Push ──
   const handlePush = async () => {
     if (!linkedData && !subject.trim()) {
-      setError("Subject is required");
+      setError(t("commitPush.subjectRequired"));
       return;
     }
     setLoading("push");
@@ -434,7 +434,7 @@ export function CommitPushModal({ project, notifyProjectId, onClose, onDone }: P
                       ) : r.skipped || (!r.preview && !r.error) ? (
                         <span className="text-hacker-text-dim text-[10px]">{t('commitPush.linkedSkipped')}</span>
                       ) : (
-                        <span className="text-hacker-text-dim text-[10px]">{count} change(s) · ahead {st?.ahead ?? 0}</span>
+                        <span className="text-hacker-text-dim text-[10px]">{t('commitPush.linkedResultCount', count, st?.ahead ?? 0)}</span>
                       )}
                     </div>
                     {r.error && <div className="text-hacker-error text-[10px] truncate">{r.error}</div>}
@@ -446,7 +446,7 @@ export function CommitPushModal({ project, notifyProjectId, onClose, onDone }: P
                             <span className="truncate">{f.path}</span>
                           </div>
                         ))}
-                        {st.files.length > 6 && <div className="text-hacker-text-dim/50 text-[9px]">+{st.files.length - 6} more</div>}
+                        {st.files.length > 6 && <div className="text-hacker-text-dim/50 text-[9px]">{t('commitPush.moreFiles', st.files.length - 6)}</div>}
                       </div>
                     )}
                   </div>
@@ -579,7 +579,7 @@ export function CommitPushModal({ project, notifyProjectId, onClose, onDone }: P
 
                   {modelInfo && modelInfo.source === "none" && (
                     <span className="text-[9px] text-hacker-text-dim italic">
-                      No model configured — add one in Model Library
+                      {t('commitPush.noModel')}
                     </span>
                   )}
                 </div>
@@ -589,7 +589,7 @@ export function CommitPushModal({ project, notifyProjectId, onClose, onDone }: P
               {aiLoading && (
                 <div className="text-[10px] text-hacker-text-dim flex items-center gap-2">
                   <HolafIcon name="refresh" size={10} className="animate-spin text-hacker-accent" />
-                  Generating commit message with {modelInfo?.provider}/{modelInfo?.modelId}...
+                  {t('commitPush.generatingWith', modelInfo?.provider, modelInfo?.modelId)}
                 </div>
               )}
             </div>

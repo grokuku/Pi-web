@@ -445,7 +445,7 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
         <div className="border-t border-hacker-border/30 pt-3 space-y-4">
           <div>
             <label className="text-hacker-text-dim text-xs block mb-1 flex justify-between">
-              <span>⚠ Seuil de risque (review)</span>
+              <span>⚠ {t('routingModal.thresholds.reviewRiskTitle')}</span>
               <span className="text-hacker-accent font-mono">
                 {(routing.reviewRiskThreshold * 100).toFixed(0)}%
               </span>
@@ -461,11 +461,11 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
               className="w-full accent-hacker-accent"
             />
             <div className="flex justify-between text-[9px] text-hacker-text-dim">
-              <span>0% (jamais)</span>
-              <span>100% (toujours)</span>
+              <span>{t('routingModal.thresholds.never')}</span>
+              <span>{t('routingModal.thresholds.always')}</span>
             </div>
             <p className="text-[10px] text-hacker-text-dim mt-1">
-              Au-delà de ce score de risque, la tâche est forcée en relecture.
+              {t('routingModal.thresholds.reviewRiskHint')}
             </p>
           </div>
 
@@ -474,7 +474,7 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
           {routing.classifierType !== "system-one" && (
           <div>
             <label className="text-hacker-text-dim text-xs block mb-1 flex justify-between">
-              <span>🎯 Confiance minimale</span>
+              <span>🎯 {t('routingModal.thresholds.minConfidenceTitle')}</span>
               <span className="text-hacker-accent font-mono">
                 {(routing.confidenceThreshold * 100).toFixed(0)}%
               </span>
@@ -490,11 +490,11 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
               className="w-full accent-hacker-accent"
             />
             <div className="flex justify-between text-[9px] text-hacker-text-dim">
-              <span>0% (permissif)</span>
-              <span>100% (strict)</span>
+              <span>{t('routingModal.thresholds.permissive')}</span>
+              <span>{t('routingModal.thresholds.strict')}</span>
             </div>
             <p className="text-[10px] text-hacker-text-dim mt-1">
-              Confiance minimale pour accepter une décision de triage (sinon repli standard).
+              {t('routingModal.thresholds.minConfidenceHint')}
             </p>
           </div>
           )}
@@ -503,7 +503,7 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
         {/* Classifieur optionnel */}
         <div className="border-t border-hacker-border/30 pt-3">
           <label className="text-hacker-text-dim text-xs block mb-1">
-            🔎 Classifieur de triage (optionnel)
+            🔎 {t('routingModal.classifier.typeLabel')}
           </label>
           <select
             value={routing.classifierType === "system-one" ? "system-one" : "chat"}
@@ -511,38 +511,38 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
               const type = e.target.value === "system-one" ? "system-one" : "chat";
               setRouting(prev => ({ ...prev, classifierType: type }));
             }}
-            aria-label="Type de classifieur de triage"
+            aria-label={t('routingModal.classifier.typeAria')}
             className="w-full bg-hacker-bg border border-hacker-border text-hacker-text-bright text-[11px] px-2 py-1.5 rounded focus:border-hacker-accent outline-none"
           >
-            <option value="chat">Chat — le modèle répond un JSON de triage</option>
-            <option value="system-one">System One — décision native (choix + probabilité)</option>
+            <option value="chat">{t('routingModal.classifier.optionChat')}</option>
+            <option value="system-one">{t('routingModal.classifier.optionSystemOne')}</option>
           </select>
 
           {routing.classifierType === "system-one" ? (
             <div className="mt-2">
               <label className="text-hacker-text-dim text-xs block mb-1">
-                🧩 Modèle de décision (System One)
+                🧩 {t('routingModal.classifier.systemOneModelTitle')}
               </label>
               <ModelSelect
                 value={routing.systemOneModelId ?? null}
                 onChange={modelId => setRouting(prev => ({ ...prev, systemOneModelId: modelId }))}
                 models={models}
                 providers={providers}
-                noneLabel="— Aucun (triage heuristique) —"
-                ariaLabel="Modèle de décision (System One)"
+                noneLabel={t('routingModal.classifier.noneLabel')}
+                ariaLabel={t('routingModal.classifier.systemOneModelLabel')}
                 disabled={false}
               />
               <p className="text-[10px] text-hacker-text-dim mt-1.5">
-                Modèle de <strong>décision</strong> (par ex. <code>clef</code> chez Ollama Cloud, en direct ou via
-                Switchy). Il ne rédige aucun texte : il rend une catégorie, une probabilité de risque et une
-                confiance en une seule passe. Laisse « aucun » pour garder le tri heuristique.
+                {t('routingModal.classifier.systemOneHint1')}{" "}<strong>{t('routingModal.classifier.systemOneHint2')}</strong>{" "}
+                {t('routingModal.classifier.systemOneHint3')} <code>clef</code>{" "}
+                {t('routingModal.classifier.systemOneHint4')}
               </p>
 
               {/* Seuil PROPRE à System One : sa confiance plafonne bas (un choix à
                   4 options), d'où un défaut plus permissif que celui du chat. */}
               <div className="mt-3">
                 <label className="text-hacker-text-dim text-xs block mb-1 flex justify-between">
-                  <span>🎯 Seuil de confiance (System One)</span>
+                  <span>🎯 {t('routingModal.classifier.systemOneThreshold')}</span>
                   <span className="text-hacker-accent font-mono">
                     {(
                       (routing.systemOneConfidenceThreshold ?? DEFAULT_SYSTEM_ONE_CONFIDENCE_THRESHOLD) * 100
@@ -559,39 +559,37 @@ export function RoutingConfigModal({ onClose, onSave, models, providers, config,
                   onChange={e =>
                     setRouting(prev => ({ ...prev, systemOneConfidenceThreshold: Number(e.target.value) }))
                   }
-                  aria-label="Seuil de confiance (System One)"
+                  aria-label={t('routingModal.classifier.systemOneThreshold')}
                   className="w-full accent-hacker-accent"
                 />
                 <div className="flex justify-between text-[9px] text-hacker-text-dim">
-                  <span>0% (permissif)</span>
-                  <span>100% (strict)</span>
+                  <span>{t('routingModal.thresholds.permissive')}</span>
+                  <span>{t('routingModal.thresholds.strict')}</span>
                 </div>
                 <p className="text-[10px] text-hacker-text-dim mt-1 leading-relaxed">
-                  Plus bas = plus de décisions prises par le modèle. Un choix à 4 options a une confiance
-                  naturellement basse ; le seuil de risque protège indépendamment.
+                  {t('routingModal.classifier.systemOneThresholdHint')}
                 </p>
               </div>
             </div>
           ) : (
             <div className="mt-2">
               <label className="text-hacker-text-dim text-xs block mb-1">
-                💬 Modèle du classifieur chat
+                💬 {t('routingModal.classifier.chatModelLabel')}
               </label>
               <ModelSelect
                 value={routing.classifierModelId}
                 onChange={modelId => setRouting(prev => ({ ...prev, classifierModelId: modelId }))}
                 models={models}
                 providers={providers}
-                noneLabel="— Aucun (triage heuristique) —"
-                ariaLabel="Modèle du classifieur chat"
+                noneLabel={t('routingModal.classifier.noneLabel')}
+                ariaLabel={t('routingModal.classifier.chatModelLabel')}
                 disabled={false}
               />
             </div>
           )}
 
           <p className="text-[10px] text-hacker-text-dim mt-1.5">
-            Modèle cheap optionnel pour le triage. Laisse « aucun » pour utiliser le tri heuristique par signaux
-            (toujours utilisé en repli si le classifieur échoue).
+            {t('routingModal.classifier.chatHint')}
           </p>
         </div>
         </div>

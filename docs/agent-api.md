@@ -444,6 +444,12 @@ print(f"Context: {ctx['contextUsed']} / {ctx['model']['contextWindow']} ({ctx['c
 | `404` `Project not found` | Identifiant projet invalide | Liste via `GET /projects` |
 | `500` `status: "error"` | Erreur côté session LLM | Relis `error` ; réessaie sans `images` si souci de vision |
 
+> Depuis la doctrine d'erreurs (cf. [`api-errors.md`](api-errors.md)), les
+erreurs de l'API agent portent **en plus** un `code` stable (`AGENT_AUTH_HEADER_MISSING`,
+`AGENT_TOKEN_INVALID`, `AGENT_API_NOT_CONFIGURED`…) : le `code` est **additif**, le
+texte anglais `error` reste. Les réponses d'authentification de la mémoire partagée
+portent `SHARED_MEMORY_AUTH_REQUIRED`.
+
 ---
 
 ## Implémentation

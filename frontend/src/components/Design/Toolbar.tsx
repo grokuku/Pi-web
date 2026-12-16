@@ -1,4 +1,5 @@
 import { HolafIcon } from "../icons/HolafIcon";
+import { useTranslation } from "../../i18n";
 
 interface ToolbarProps {
   onSave?: () => void;
@@ -22,6 +23,7 @@ export function Toolbar({
   isDirty = false,
   onBack,
 }: ToolbarProps) {
+  const { t } = useTranslation();
   return (
     <div className="flex items-center gap-1 px-2 h-10 border-b border-hacker-accent/20 bg-hacker-surface shrink-0">
       {/* Back button */}
@@ -29,9 +31,9 @@ export function Toolbar({
         <button
           onClick={onBack}
           className="btn-hacker text-xs px-2 py-1 mr-1"
-          title="Back to design list"
+          title={t("design.toolbar.backTitle")}
         >
-          ← Back
+          {t("design.toolbar.back")}
         </button>
       )}
 
@@ -39,7 +41,7 @@ export function Toolbar({
       <button
         onClick={onUndo}
         className="p-1.5 text-hacker-text-dim hover:text-hacker-accent transition-colors disabled:opacity-30"
-        title="Undo"
+        title={t("design.toolbar.undo")}
         disabled={!onUndo}
       >
         <HolafIcon name="undo-2" size={16} />
@@ -47,7 +49,7 @@ export function Toolbar({
       <button
         onClick={onRedo}
         className="p-1.5 text-hacker-text-dim hover:text-hacker-accent transition-colors disabled:opacity-30"
-        title="Redo"
+        title={t("design.toolbar.redo")}
         disabled={!onRedo}
       >
         <HolafIcon name="redo-2" size={16} />
@@ -61,7 +63,7 @@ export function Toolbar({
         className={`btn-hacker text-xs px-2 py-1 flex items-center gap-1 ${
           isDirty ? "text-hacker-accent" : "text-hacker-text-dim"
         }`}
-        title="Save"
+        title={t("design.toolbar.save")}
         disabled={!onSave || !isDirty}
       >
         <HolafIcon name="save" size={14} />
@@ -73,7 +75,7 @@ export function Toolbar({
         <button
           onClick={onPreview}
           className="btn-hacker text-xs px-2 py-1 flex items-center gap-1 text-hacker-text-dim hover:text-hacker-accent"
-          title="Preview"
+          title={t("design.toolbar.preview")}
         >
           <HolafIcon name="eye" size={14} />
         </button>
@@ -84,7 +86,7 @@ export function Toolbar({
         <button
           onClick={onSendToChat}
           className="text-xs px-2 py-1 text-hacker-accent hover:bg-hacker-accent/10 rounded transition-colors"
-          title="Envoyer le design au chat"
+          title={t("design.toolbar.sendToChat")}
         >
           💬 Chat
         </button>
@@ -96,10 +98,10 @@ export function Toolbar({
       <button
         onClick={onExport}
         className="btn-hacker text-xs px-2 py-1 flex items-center gap-1 text-hacker-text-dim hover:text-hacker-accent"
-        title="Export HTML/CSS"
+        title={t("design.toolbar.exportTitle")}
       >
         <HolafIcon name="file-down" size={14} />
-        <span>Export</span>
+        <span>{t("design.toolbar.export")}</span>
       </button>
     </div>
   );

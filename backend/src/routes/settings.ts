@@ -141,10 +141,14 @@ router.post("/update", (req: Request, res: Response) => {
 
     // Déjà à jour → pas de redémarrage inutile.
     if (target === installed) {
-      return res.json({ success: false, error: "already up to date" });
+      return res.json({ success: false, error: "already up to date", code: "SETTINGS_ALREADY_UP_TO_DATE" });
     }
     if (!isValidVersion(target)) {
-      return res.status(400).json({ success: false, error: "invalid target version" });
+      return res.status(400).json({
+        success: false,
+        error: "invalid target version",
+        code: "SETTINGS_INVALID_TARGET_VERSION",
+      });
     }
 
     // GARDE-FOU : un saut mineur/majeur non acquitté est REFUSÉ (409) avec la
@@ -157,6 +161,7 @@ router.post("/update", (req: Request, res: Response) => {
       return res.status(409).json({
         success: false,
         error: "breaking_changes_ack_required",
+        code: "SETTINGS_UPDATE_ACK_REQUIRED",
         current: installed,
         target,
         breakingChanges: decision.breakingChanges,
@@ -221,7 +226,10 @@ router.post("/model", async (req: Request, res: Response) => {
   try {
     const { provider, modelId, projectId } = req.body;
     if (!provider || !modelId) {
-      return res.status(400).json({ error: "provider and modelId required" });
+      return res.status(400).json({
+        error: "provider and modelId required",
+        code: "SETTINGS_PROVIDER_MODEL_REQUIRED",
+      });
     }
     const queued = await setModel(provider, modelId, projectId);
     res.json({ success: true, queued });
@@ -235,7 +243,7 @@ router.post("/model/cycle", async (req: Request, res: Response) => {
   try {
     const { projectId } = req.body;
     if (!projectId) {
-      return res.status(400).json({ error: "projectId required" });
+      return res.status(400).json({ error: "projectId required", code: "SETTINGS_PROJECT_ID_REQUIRED" });
     }
     const result = await cycleModel(projectId);
     res.json(result);
@@ -249,7 +257,7 @@ router.post("/thinking", async (req: Request, res: Response) => {
   try {
     const { level, projectId } = req.body;
     if (!level) {
-      return res.status(400).json({ error: "level is required" });
+      return res.status(400).json({ error: "level is required", code: "SETTINGS_THINKING_LEVEL_REQUIRED" });
     }
     const queued = await setThinkingLevel(level, projectId);
     res.json({ success: true, queued });
@@ -274,7 +282,7 @@ router.post("/session/new", async (req: Request, res: Response) => {
   try {
     const { projectId } = req.body;
     if (!projectId) {
-      return res.status(400).json({ error: "projectId required" });
+      return res.status(400).json({ error: "projectId required", code: "SETTINGS_PROJECT_ID_REQUIRED" });
     }
     await newSession(projectId);
     res.json({ success: true });
@@ -288,7 +296,7 @@ router.post("/session/compact", async (req: Request, res: Response) => {
   try {
     const { projectId, customInstructions } = req.body;
     if (!projectId) {
-      return res.status(400).json({ error: "projectId required" });
+      return res.status(400).json({ error: "projectId required", code: "SETTINGS_PROJECT_ID_REQUIRED" });
     }
     const result = await compactSession(projectId, customInstructions);
     res.json(result);
@@ -419,10 +427,16 @@ router.post("/dockerhub", (req: Request, res: Response) => {
     // ici : le token existant n'est pas lisible (base64 user:token décodé côté
     // auth uniquement), on redemande donc systématiquement un token.
     if (typeof username !== "string" || !username.trim()) {
-      return res.status(400).json({ error: "dockerhub_username_required" });
+      return res.status(400).json({
+        error: "dockerhub_username_required",
+        code: "SETTINGS_DOCKERHUB_USERNAME_REQUIRED",
+      });
     }
     if (typeof token !== "string" || !token.trim()) {
-      return res.status(400).json({ error: "dockerhub_token_required" });
+      return res.status(400).json({
+        error: "dockerhub_token_required",
+        code: "SETTINGS_DOCKERHUB_TOKEN_REQUIRED",
+      });
     }
     const result = ensureDockerHubLogin(username.trim(), token);
     if (!result.ok) {
@@ -430,6 +444,7 @@ router.post("/dockerhub", (req: Request, res: Response) => {
       // → 400 avec un message clair (details = sortie docker sans token).
       return res.status(400).json({
         error: "dockerhub_login_failed",
+        code: "SETTINGS_DOCKERHUB_LOGIN_FAILED",
         details: result.error || "unknown error",
       });
     }
@@ -473,10 +488,17 @@ router.put("/allowed-origins", (req: Request, res: Response) => {
   try {
     const { origins } = req.body ?? {};
     if (!Array.isArray(origins)) {
-      return res.status(400).json({ error: "invalid_origin_list" });
+      return res.status(400).json({
+        error: "invalid_origin_list",
+        code: "SETTINGS_ORIGINS_INVALID",
+      });
     }
     if (origins.length > MAX_ALLOWED_ORIGINS) {
-      return res.status(400).json({ error: "too_many_origins", max: MAX_ALLOWED_ORIGINS });
+      return res.status(400).json({
+        error: "too_many_origins",
+        code: "SETTINGS_ORIGINS_TOO_MANY",
+        max: MAX_ALLOWED_ORIGINS,
+      });
     }
 
     // Validation stricte : protocole + host (+ port), pas de chemin, pas de
@@ -491,7 +513,11 @@ router.put("/allowed-origins", (req: Request, res: Response) => {
       else validated.push(normalized);
     });
     if (invalid.length > 0) {
-      return res.status(400).json({ error: "invalid_origin_list", details: invalid });
+      return res.status(400).json({
+        error: "invalid_origin_list",
+        code: "SETTINGS_ORIGINS_INVALID",
+        details: invalid,
+      });
     }
 
     saveUiAllowedOrigins(validated);
@@ -522,7 +548,7 @@ router.put("/concurrency", async (req: Request, res: Response) => {
     const { validateConcurrencyPayload } = await import("./concurrency-validation.js");
     const parsed = validateConcurrencyPayload(req.body);
     if ("error" in parsed) {
-      return res.status(400).json({ error: parsed.error });
+      return res.status(400).json({ error: parsed.error, code: parsed.code });
     }
     const { setConcurrencyConfig } = await import("../pi/model-library.js");
     const config = await setConcurrencyConfig(parsed.value);

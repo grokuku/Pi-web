@@ -132,11 +132,15 @@ describe("RoutingConfigModal — niveaux calculés par modèle", () => {
 // Classifieur de triage : TYPE (« chat » ou « system-one ») + modèle dédié.
 // Exigence : configurable DANS L'INTERFACE, en français, pleine largeur, avec
 // un libellé clair — et les deux classifieurs doivent avoir leur PROPRE modèle.
+//
+// NOTE i18n : ce fichier rend la modale en ANGLAIS (`pi-web-language: en`),
+// les libellés du bloc classifieur viennent de `routingModal.classifier.*`
+// (voir fr.ts pour les libellés français).
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Select du TYPE de classifieur (aria-label dédié). */
 function classifierTypeSelect(): HTMLSelectElement {
-  return screen.getByLabelText("Type de classifieur de triage") as HTMLSelectElement;
+  return screen.getByLabelText("Triage classifier type") as HTMLSelectElement;
 }
 
 function renderModalWithSave(models: RegisteredModel[], config: RoutingConfig | null = null) {
@@ -156,7 +160,7 @@ function renderModalWithSave(models: RegisteredModel[], config: RoutingConfig | 
 }
 
 describe("RoutingConfigModal — classifieur System One", () => {
-  it("le type de classifieur est exposé dans l'interface (français, 2 options)", () => {
+  it("le type de classifieur est exposé dans l'interface (libellé i18n, 2 options)", () => {
     renderModal([makeModel()]);
     const select = classifierTypeSelect();
     expect(select).toBeTruthy();
@@ -166,18 +170,18 @@ describe("RoutingConfigModal — classifieur System One", () => {
     expect(options[1].textContent).toContain("System One");
     // Par défaut : chat → le modèle du classifieur chat reste affiché.
     expect(select.value).toBe("chat");
-    expect(screen.getByLabelText(/Modèle du classifieur chat/)).toBeTruthy();
+    expect(screen.getByLabelText(/Chat classifier model/)).toBeTruthy();
   });
 
   it("choisir « system-one » fait apparaître le champ de modèle DÉDIÉ (distinct du chat)", () => {
     renderModal([makeModel()]);
-    expect(screen.queryByLabelText(/Modèle de décision \(System One\)/)).toBeNull();
+    expect(screen.queryByLabelText(/Decision model \(System One\)/)).toBeNull();
 
     fireEvent.change(classifierTypeSelect(), { target: { value: "system-one" } });
 
-    expect(screen.getByLabelText(/Modèle de décision \(System One\)/)).toBeTruthy();
+    expect(screen.getByLabelText(/Decision model \(System One\)/)).toBeTruthy();
     // Le champ du classifieur chat disparaît : aucun mélange des deux modèles.
-    expect(screen.queryByLabelText(/Modèle du classifieur chat/)).toBeNull();
+    expect(screen.queryByLabelText(/Chat classifier model/)).toBeNull();
   });
 
   it("enregistrer conserve le type ET les deux modèles séparément", async () => {
@@ -234,19 +238,20 @@ describe("RoutingConfigModal — classifieur System One", () => {
 
 /** Slider du seuil de confiance System One. */
 function systemOneThresholdSlider(): HTMLInputElement {
-  return screen.getByLabelText("Seuil de confiance (System One)") as HTMLInputElement;
+  return screen.getByLabelText("Confidence threshold (System One)") as HTMLInputElement;
 }
 
-/** Slider historique du seuil de confiance (classifieur chat). */
+/** Slider historique du seuil de confiance (classifieur chat).
+ *  Ce fichier force « en » : le libellé vient de routingModal.thresholds.minConfidenceTitle. */
 function chatThresholdLabel(): HTMLElement | null {
-  return screen.queryByText("🎯 Confiance minimale");
+  return screen.queryByText("🎯 Minimum confidence");
 }
 
 describe("RoutingConfigModal — seuil de confiance System One", () => {
   it("en Chat : le champ existant reste affiché, le champ System One est absent", () => {
     renderModal([makeModel()]);
     expect(chatThresholdLabel()).not.toBeNull();
-    expect(screen.queryByLabelText("Seuil de confiance (System One)")).toBeNull();
+    expect(screen.queryByLabelText("Confidence threshold (System One)")).toBeNull();
   });
 
   it("en System One : le champ apparaît (défaut 0,35) et le seuil du chat disparaît", () => {
@@ -255,18 +260,18 @@ describe("RoutingConfigModal — seuil de confiance System One", () => {
 
     const slider = systemOneThresholdSlider();
     expect(slider.value).toBe("0.35");
-    expect(screen.getByText(/Seuil de confiance \(System One\)/)).toBeTruthy();
+    expect(screen.getByText(/Confidence threshold \(System One\)/)).toBeTruthy();
     // Le seuil du chat n'est plus proposé : un seul seuil affiché à la fois.
     expect(chatThresholdLabel()).toBeNull();
   });
 
-  it("l'aide en français est affichée sous le champ", () => {
+  it("l'aide du seuil System One suit la langue de l'interface (en)", () => {
     renderModal([makeModel()]);
     fireEvent.change(classifierTypeSelect(), { target: { value: "system-one" } });
     expect(
-      screen.getByText(/Plus bas = plus de décisions prises par le modèle/),
+      screen.getByText(/Lower = more decisions made by the model/),
     ).toBeTruthy();
-    expect(screen.getByText(/le seuil de risque protège indépendamment/)).toBeTruthy();
+    expect(screen.getByText(/the risk threshold protects independently/)).toBeTruthy();
   });
 
   it("la valeur réglée est PERSISTÉE à l'enregistrement, seuil du chat inchangé", async () => {

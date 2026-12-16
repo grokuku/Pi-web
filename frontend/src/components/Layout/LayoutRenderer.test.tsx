@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import { I18nProvider } from "../../i18n";
 import { LayoutRenderer } from "./LayoutRenderer";
 import type { LayoutType, PanelId } from "../../types";
 
@@ -20,16 +21,18 @@ function renderLayout(orderedPanels: PanelId[], layoutType: LayoutType) {
     ]),
   ) as Record<PanelId, React.ReactNode>;
   return render(
-    <LayoutRenderer
-      orderedPanels={orderedPanels}
-      layoutType={layoutType}
-      sizes={{}}
-      panelContent={panelContent}
-      onSwap={vi.fn()}
-      onDetach={vi.fn()}
-      onNewWindow={vi.fn()}
-      onSizesChange={vi.fn()}
-    />,
+    <I18nProvider>
+      <LayoutRenderer
+        orderedPanels={orderedPanels}
+        layoutType={layoutType}
+        sizes={{}}
+        panelContent={panelContent}
+        onSwap={vi.fn()}
+        onDetach={vi.fn()}
+        onNewWindow={vi.fn()}
+        onSizesChange={vi.fn()}
+      />
+    </I18nProvider>,
   );
 }
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { HolafIcon } from "../icons/HolafIcon";
 import { ModalDialog } from "../common/ModalDialog";
+import { useTranslation } from "../../i18n";
 
 interface Props {
   project: Project;
@@ -11,6 +12,7 @@ interface Props {
 import type { Project } from "../../types";
 
 export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
+  const { t } = useTranslation();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
@@ -18,7 +20,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
 
   const handleSave = async () => {
     if (!name.trim() || !email.trim()) {
-      setError("Both name and email are required");
+      setError(t("git.identity.nameEmailRequired"));
       return;
     }
     setLoading(true);
@@ -31,7 +33,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
       });
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Failed to set identity");
+        throw new Error(data.error || t("git.identity.saveFailed"));
       }
       onConfigured();
     } catch (err: any) {
@@ -47,7 +49,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
           <div className="flex items-center gap-2">
             <HolafIcon name="user" size={16} className="text-hacker-warn" />
             <span className="text-hacker-warn font-bold text-sm tracking-wider">
-              GIT IDENTITY REQUIRED
+              {t("git.identity.title")}
             </span>
           </div>
           <button onClick={onClose} className="text-hacker-text-dim hover:text-hacker-text">
@@ -56,7 +58,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
         </div>
 
         <div className="text-hacker-text-dim text-xs mb-4 bg-hacker-bg/30 border border-hacker-border p-2">
-          Git needs your name and email to create commits. This will be saved in the repository config.
+          {t("git.identity.intro")}
         </div>
 
         {error && (
@@ -70,7 +72,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
           <div>
             <label className="text-hacker-text-dim text-[10px] block mb-1 flex items-center gap-1.5">
               <HolafIcon name="user" size={10} />
-              NAME
+              {t("git.identity.nameLabel")}
             </label>
             <input
               type="text"
@@ -86,7 +88,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
           <div>
             <label className="text-hacker-text-dim text-[10px] block mb-1 flex items-center gap-1.5">
               <HolafIcon name="mail" size={10} />
-              EMAIL
+              {t("git.identity.emailLabel")}
             </label>
             <input
               type="email"
@@ -101,7 +103,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
 
         <div className="flex gap-2 justify-end pt-4">
           <button onClick={onClose} className="btn-hacker text-xs" disabled={loading}>
-            CANCEL
+            {t("git.auth.cancel")}
           </button>
           <button
             onClick={handleSave}
@@ -113,7 +115,7 @@ export function GitIdentityModal({ project, onClose, onConfigured }: Props) {
             ) : (
               <HolafIcon name="user" size={12} />
             )}
-            {loading ? "SAVING..." : "SAVE & RETRY"}
+            {loading ? t("git.auth.saving") : t("git.identity.save")}
           </button>
         </div>
     </ModalDialog>

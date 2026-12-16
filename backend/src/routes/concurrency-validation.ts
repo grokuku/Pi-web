@@ -41,18 +41,31 @@ function isValidSlotCount(value: unknown): value is number {
 }
 
 /**
- * Valide le corps de requête. Retourne `{ error }` (message machine, 400 côté
- * route) ou `{ value }` (champs validés, prêts pour setConcurrencyConfig).
+ * Échec de validation : `error` = texte ANGLAIS de référence, `code` = code
+ * stable que l'interface traduit si elle le connaît (doctrine :
+ * docs/api-errors.md).
+ */
+export interface ConcurrencyValidationError {
+  error: string;
+  code: string;
+}
+
+/**
+ * Valide le corps de requête. Retourne `{ error, code }` (400 côté route) ou
+ * `{ value }` (champs validés, prêts pour setConcurrencyConfig).
  */
 export function validateConcurrencyPayload(
   body: unknown
-): { error: string } | { value: ConcurrencyPayload } {
+): ConcurrencyValidationError | { value: ConcurrencyPayload } {
   const raw = (body ?? {}) as Record<string, unknown>;
   const { maxLLMSlots, providerMaxLLMSlots, queueTimeoutMs } = raw;
   const { streamSilenceTimeoutMs, agentHardTimeoutMs } = raw;
 
   if (maxLLMSlots !== undefined && !isValidSlotCount(maxLLMSlots)) {
-    return { error: `maxLLMSlots must be an integer between 1 and ${MAX_SLOTS}` };
+    return {
+      error: `maxLLMSlots must be an integer between 1 and ${MAX_SLOTS}`,
+      code: "SETTINGS_CONCURRENCY_MAX_SLOTS_INVALID",
+    };
   }
   if (providerMaxLLMSlots !== undefined) {
     if (
@@ -60,14 +73,23 @@ export function validateConcurrencyPayload(
       providerMaxLLMSlots === null ||
       Array.isArray(providerMaxLLMSlots)
     ) {
-      return { error: "providerMaxLLMSlots must be an object" };
+      return {
+        error: "providerMaxLLMSlots must be an object",
+        code: "SETTINGS_CONCURRENCY_PROVIDER_MAP_INVALID",
+      };
     }
     for (const [key, value] of Object.entries(providerMaxLLMSlots as Record<string, unknown>)) {
       if (RESERVED_KEYS.has(key) || !key.trim()) {
-        return { error: `providerMaxLLMSlots: invalid provider key "${key}"` };
+        return {
+          error: `providerMaxLLMSlots: invalid provider key "${key}"`,
+          code: "SETTINGS_CONCURRENCY_PROVIDER_KEY_INVALID",
+        };
       }
       if (!isValidSlotCount(value)) {
-        return { error: `providerMaxLLMSlots.${key} must be an integer between 1 and ${MAX_SLOTS}` };
+        return {
+          error: `providerMaxLLMSlots.${key} must be an integer between 1 and ${MAX_SLOTS}`,
+          code: "SETTINGS_CONCURRENCY_PROVIDER_SLOTS_INVALID",
+        };
       }
     }
   }
@@ -79,6 +101,7 @@ export function validateConcurrencyPayload(
   ) {
     return {
       error: `queueTimeoutMs must be an integer between ${MIN_QUEUE_TIMEOUT_MS} and ${MAX_QUEUE_TIMEOUT_MS}`,
+      code: "SETTINGS_CONCURRENCY_QUEUE_TIMEOUT_INVALID",
     };
   }
   if (streamSilenceTimeoutMs !== undefined) {
@@ -89,8 +112,9 @@ export function validateConcurrencyPayload(
     if (!valid) {
       return {
         error:
-          `streamSilenceTimeoutMs must be 0 (illimité) or an integer between ` +
+          `streamSilenceTimeoutMs must be 0 (unlimited) or an integer between ` +
           `${MIN_STREAM_SILENCE_TIMEOUT_MS} and ${MAX_STREAM_SILENCE_TIMEOUT_MS}`,
+        code: "SETTINGS_CONCURRENCY_STREAM_SILENCE_INVALID",
       };
     }
   }
@@ -102,6 +126,7 @@ export function validateConcurrencyPayload(
   ) {
     return {
       error: `agentHardTimeoutMs must be an integer between 0 and ${MAX_AGENT_HARD_TIMEOUT_MS}`,
+      code: "SETTINGS_CONCURRENCY_AGENT_TIMEOUT_INVALID",
     };
   }
 

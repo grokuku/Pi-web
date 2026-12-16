@@ -15,6 +15,13 @@ interface Props {
 
 export function TerminalView({ send, on, activeProject, isActive }: Props) {
   const { t } = useTranslation();
+  // Le terminal n'est recréé que lorsque le projet change (deps ci-dessous) :
+  // une ref évite d'ajouter `t` aux dépendances (qui relancerait la création
+  // du terminal à chaque rendu), tout en gardant la langue à jour.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<XtermTerminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -128,13 +135,13 @@ export function TerminalView({ send, on, activeProject, isActive }: Props) {
     const unsubExit = on("terminal_exit", (msg: any) => {
       if (msg.projectId === activeProject.id && terminalRef.current) {
         terminalRef.current.writeln(
-          `\r\n\x1b[33m[Process exited with code ${msg.exitCode}]\x1b[0m`
+          `\r\n\x1b[33m${tRef.current("terminal.processExited", msg.exitCode)}\x1b[0m`
         );
         // Auto-restart terminal after brief delay
         setTimeout(() => {
           if (terminalRef.current) {
             terminalRef.current.writeln(
-              `\r\n\x1b[32m[Auto-restarting terminal...]\x1b[0m`
+              `\r\n\x1b[32m${tRef.current("terminal.autoRestarting")}\x1b[0m`
             );
             send({
               type: "terminal_create",
@@ -190,7 +197,7 @@ export function TerminalView({ send, on, activeProject, isActive }: Props) {
   if (!activeProject) {
     return (
       <div className="h-full flex items-center justify-center text-hacker-text-dim">
-        <span>Select a project to open terminal...</span>
+        <span>{t("terminal.selectProject")}</span>
       </div>
     );
   }
