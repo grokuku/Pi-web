@@ -1099,8 +1099,6 @@ export const en = {
       pickTitle: (name: string) => `Link a project to "${name}"`,
       pickBack: "Back",
       unlinkSection: "Unlink",
-      showOrigins: "Show hidden origins",
-      showOriginsHint: "Sub-projects grouped in this project are hidden by default in the list",
       linkError: (m: string) => `Failed to link: ${m}`,
       unlinkError: (m: string) => `Failed to unlink: ${m}`,
       // Multi-appartenance autorisée : on signale un projet déjà regroupé

@@ -70,8 +70,6 @@ function renderMenu(props: {
         anchor={props.anchor}
         onClose={props.onClose ?? (() => {})}
         onProjectsChanged={props.onProjectsChanged ?? (() => {})}
-        showOrigins={false}
-        onToggleShowOrigins={() => {}}
       />
     </I18nProvider>
   );
@@ -275,8 +273,6 @@ describe("LinkedProjectMenu — renommage du projet lié", () => {
           anchor={anchor}
           onClose={() => {}}
           onProjectsChanged={refresh}
-          showOrigins={false}
-          onToggleShowOrigins={() => {}}
         />
       </>
     );

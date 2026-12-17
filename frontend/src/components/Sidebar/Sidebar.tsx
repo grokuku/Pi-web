@@ -2,7 +2,7 @@ import { HolafIcon } from "../icons/HolafIcon";
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { GitPanel } from "./GitPanel";
 import { LinkedProjectMenu } from "./LinkedProjectMenu";
-import { ProjectSwitcher, SessionDots, type ProjectSessionInfo } from "./ProjectSwitcher";
+import { ProjectSwitcher, type ProjectSessionInfo } from "./ProjectSwitcher";
 import { PastConversations } from "./PastConversations";
 import { sortProjectsByName } from "../../utils/project-sort";
 import { PastConversationViewer } from "../Chat/PastConversationViewer";
@@ -97,22 +97,6 @@ export function Sidebar({
     }).catch(() => {});
   }, []);
 
-  // ── Placeholder lié : masquage des origines (option A) ──
-  // Les sous-projets regroupés dans un placeholder LIÉ sont masqués par défaut
-  // dans la section compacte ; le toggle du menu contextuel les ré-affiche.
-  // Persistance : clé "pi-web.hide-linked-origins" — la valeur est le flag de
-  // MASQUAGE (true/absent = masqué, "false" = affiché), en cohérence avec son
-  // nom.
-  const [showLinkedOrigins, setShowLinkedOrigins] = useState(
-    () => localStorage.getItem("pi-web.hide-linked-origins") === "false"
-  );
-  const toggleShowLinkedOrigins = useCallback(() => {
-    setShowLinkedOrigins((prev) => {
-      const next = !prev;
-      try { localStorage.setItem("pi-web.hide-linked-origins", String(!next)); } catch {}
-      return next;
-    });
-  }, []);
   // Menu contextuel du placeholder lié (projet + ligne ancre du menu porté).
   const [linkedMenuProject, setLinkedMenuProject] = useState<Project | null>(null);
   const linkedMenuAnchorRef = useRef<HTMLElement | null>(null);
@@ -124,12 +108,13 @@ export function Sidebar({
     setLinkedMenuProject(p);
   }, []);
 
-  // ── Sous-projets du placeholder LIÉ actif (section compacte) ──
-  // Le regroupement existant est préservé : seules les origines du projet
-  // courant sont listées sous le bloc (plus d'arbre complet des autres
-  // projets — tous restent accessibles via le dropdown du ProjectSwitcher).
-  // Le filtrage option A s'applique : masquées par défaut, ré-affichées via
-  // le toggle pi-web.hide-linked-origins du LinkedProjectMenu.
+  // ── Sous-projets du placeholder LIÉ actif ──
+  // Source UNIQUE de la liste des sous-projets d'un projet lié : la section
+  // « Projets liés » du GitPanel (branche + état + « Tout pousser »). La
+  // sidebar n'affiche PAS de seconde liste sous le sélecteur (doublon d'UI
+  // signalé le 2026-12-17) ; les sous-projets restent sélectionnables via le
+  // dropdown du ProjectSwitcher (case « Masquer les projets déjà liés »
+  // décochable).
   const linkedSubProjects = useMemo(() => {
     if (!activeProject || activeProject.storage !== "linked" || !Array.isArray(activeProject.linkedProjectIds)) return [];
     const subs = activeProject.linkedProjectIds
@@ -174,27 +159,6 @@ export function Sidebar({
           onDeleteProject={setProjectToDelete}
           onOpenLinkedMenu={handleOpenLinkedMenu}
         />
-
-        {/* ── Sous-projets linkés du projet actuel (compact) ── */}
-        {/* Affichés uniquement quand le toggle origines est actif
-            (pi-web.hide-linked-origins = "false") — filtrage option A préservé. */}
-        {showLinkedOrigins && linkedSubProjects.length > 0 && (
-          <div className="mt-1.5 space-y-0.5">
-            {linkedSubProjects.map((sub) => (
-              <button
-                key={sub.id}
-                onClick={() => onSelectProject(sub)}
-                className={`w-full flex items-center gap-1.5 pl-4 pr-1.5 py-1 text-left border border-transparent hover:bg-hacker-border/50 ${
-                  activeProject?.id === sub.id ? "text-hacker-accent" : "text-hacker-text-dim/70"
-                }`}
-              >
-                <span className="shrink-0 text-hacker-text-dim/50" aria-hidden>↳</span>
-                <span className="truncate flex-1">{sub.name}</span>
-                <SessionDots state={projectSessions?.get(sub.id)} projectId={sub.id} />
-              </button>
-            ))}
-          </div>
-        )}
 
         {/* ── Conversations passées (LOT E1 — consultation lecture seule) ── */}
         {activeProject && (
@@ -278,8 +242,6 @@ export function Sidebar({
           anchor={linkedMenuAnchorRef.current}
           onClose={() => setLinkedMenuProject(null)}
           onProjectsChanged={onProjectsChanged}
-          showOrigins={showLinkedOrigins}
-          onToggleShowOrigins={toggleShowLinkedOrigins}
         />
       )}
 

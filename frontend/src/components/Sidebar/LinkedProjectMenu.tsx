@@ -17,8 +17,10 @@
 //      linkedProjectIds intacts).
 //   3. « Délier » : un item par sous-projet regroupé
 //      → DELETE /api/projects/:id/linked/:subId
-//   4. Toggle « Afficher les origines masquées » (état persisté côté Sidebar,
-//      clé localStorage pi-web.hide-linked-origins).
+//
+// (Le toggle « Afficher les origines masquées » a été retiré le 2026-12-17 :
+// il pilotait la liste compacte des sous-projets sous le sélecteur de la
+// sidebar, supprimée car doublon de la section « Projets liés » du GitPanel.)
 //
 // Les listes de candidats sont triées par nom (insensible casse/accents,
 // numérique naturel) APRÈS application de la case + de la recherche.
@@ -50,8 +52,6 @@ interface Props {
   anchor: HTMLElement | null;    // ligne déclenchante (bouton du projet)
   onClose: () => void;
   onProjectsChanged: () => void | Promise<void>;
-  showOrigins: boolean;
-  onToggleShowOrigins: () => void;
 }
 
 export function LinkedProjectMenu({
@@ -60,8 +60,6 @@ export function LinkedProjectMenu({
   anchor,
   onClose,
   onProjectsChanged,
-  showOrigins,
-  onToggleShowOrigins,
 }: Props) {
   const { t } = useTranslation();
   // mode "main" : actions ; mode "pick" : choix du projet à lier ;
@@ -353,18 +351,6 @@ export function LinkedProjectMenu({
               </div>
             </>
           )}
-
-          <div className="border-t border-hacker-border/30" />
-
-          {/* Toggle « Afficher les origines masquées » — reste ouvert après clic */}
-          <button
-            onClick={onToggleShowOrigins}
-            title={t('sidebar.linkedMenu.showOriginsHint')}
-            className="w-full text-left px-3 py-2 text-xs text-hacker-text-dim hover:bg-hacker-accent/5 hover:text-hacker-text flex items-center gap-1.5"
-          >
-            <span className="w-3 text-center shrink-0">{showOrigins ? "☑" : "☐"}</span>
-            <span className="truncate">{t('sidebar.linkedMenu.showOrigins')}</span>
-          </button>
         </div>
       ) : mode === "pick" ? (
         <>

@@ -1101,8 +1101,6 @@ export const fr = {
       pickTitle: (name: string) => `Lier un projet à « ${name} »`,
       pickBack: "Retour",
       unlinkSection: "Délier",
-      showOrigins: "Afficher les origines masquées",
-      showOriginsHint: "Les sous-projets regroupés dans ce projet sont masqués par défaut dans la liste",
       linkError: (m: string) => `Échec de la liaison : ${m}`,
       unlinkError: (m: string) => `Échec du déliage : ${m}`,
       // Multi-appartenance autorisée : on signale un projet déjà regroupé
