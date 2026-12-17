@@ -57,7 +57,7 @@ export const CHECKSUMS_FILE = join(VENDOR_DIR, "holaf-checksums.json");
 export const TYPES_PIN_FILE = join(VENDOR_DIR, "holaf-types.json");
 
 /** Briques holaf-lib consommées par Pi-Web (le manifeste local les suit). */
-export const PINNED_BRICKS = ["viewport", "toast", "icons", "tokens", "charts", "toolchip"];
+export const PINNED_BRICKS = ["viewport", "toast", "icons", "tokens", "charts", "toolchip", "imagegen", "lightbox"];
 
 /**
  * Clés de brique dont le fichier source ne suit PAS `holaf-<brique>.js`.

@@ -265,6 +265,10 @@ export async function withSessionTimeout(
   const detector = new StreamSilenceDetector({
     silenceTimeoutMs: concurrencyManager.getStreamSilenceTimeoutMs(),
     hardTimeoutMs: concurrencyManager.getAgentHardTimeoutMs(),
+    // LOT 6 : portée des attentes légitimes déclarées par les OUTILS (ex.
+    // `generer_image` en cours de génération ComfyUI) via le registre partagé
+    // `stream-wait.ts`. Un run silencieux HORS attente déclarée reste coupé.
+    waitKey: projectId,
   });
   // Chaque événement de CE projet prouve que le flux vit → reset du silence.
   const unsubscribe = subscribeToEvents((_event, pid) => {
@@ -2203,10 +2207,17 @@ export async function injectSessionNotification(
  * NB customType "screenshot" (≠ "git_notification") : le UserBubble rend
  * alors la bulle standard utilisateur avec les chips attachmentRefs, au
  * lieu du bandeau centré texte seul des notifications git.
+ *
+ * LOT 5 (images générées) : une ref peut porter `url` — l'URL d'affichage du
+ * fichier. Les images GÉNÉRÉES vivent dans le dépôt du projet (`assets/images/`)
+ * et sont servies par la route d'aperçu (`/api/preview/:projectId/*path`) : la
+ * ref pointe donc DIRECTEMENT sur le fichier du projet, SANS copie en pièce
+ * jointe (décision utilisateur). Sans `url`, le frontend retombe sur
+ * `/api/attachments/<id>/file` (comportement historique de web_screenshot).
  */
 export async function injectAttachmentToChat(
   projectId: string,
-  attachmentRefs: { id: string; name: string; category: string; size: number }[],
+  attachmentRefs: { id: string; name: string; category: string; size: number; url?: string }[],
   caption?: string
 ): Promise<boolean> {
   const state = sessionsByProject.get(projectId);

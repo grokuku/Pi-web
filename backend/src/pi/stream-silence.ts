@@ -16,7 +16,21 @@
  * ⚠️ Attente légitime sans flux : un sous-agent en file derrière le limiteur
  * LLM n'émet AUCUN événement. `pause()`/`resume()` neutralisent le détecteur
  * pendant cette attente — sinon il serait tué à tort.
+ *
+ * ⚠️ LOT 6 — attente déclarée par un OUTIL (génération d'image ComfyUI) :
+ * l'outil vit dans une extension (instance de module distincte) et ne peut pas
+ * appeler `pause()`. Il déclare son attente dans le registre partagé
+ * `stream-wait.ts` (clé = projectId) ; le détecteur le consulte à chaque
+ * `evaluate()` quand il connaît sa portée (`waitKey`). Chaque attente porte une
+ * ÉCHÉANCE : expirée, elle ne protège plus et le run est coupé.
  */
+
+import {
+  clearExpiredStreamWaits,
+  streamWaitLastReleaseAt,
+  streamWaitState,
+  type StreamWaitState,
+} from "./stream-wait.js";
 
 // ── Délai de silence (aucun événement) ────────────────────────────────
 
@@ -75,6 +89,12 @@ export interface StreamSilenceOptions {
   warnRatio?: number;
   /** Horloge injectable (tests à timers simulés). */
   now?: () => number;
+  /**
+   * Portée des attentes légitimes EXTERNES (registre `stream-wait.ts`) : le
+   * projectId du run. Absent → aucune attente externe n'est consultée (le
+   * détecteur se comporte exactement comme avant le lot 6).
+   */
+  waitKey?: string;
 }
 
 /**
@@ -90,12 +110,21 @@ export class StreamSilenceDetector {
   private lastActivityAt: number;
   private pausedAt: number | null = null;
   private pausedMs = 0;
+  /** Début de l'attente EXTERNE honorée en cours (registre `stream-wait.ts`). */
+  private waitFrom: number | null = null;
+  /** Temps d'attente externe déjà écoulé (exclu de `elapsedMs`). */
+  private waitMs = 0;
+  private readonly waitKey: string | null;
 
   constructor(options: StreamSilenceOptions) {
     this.now = options.now ?? Date.now;
     this.silenceTimeoutMs = sanitizeStreamSilenceTimeoutMs(options.silenceTimeoutMs);
     this.hardTimeoutMs = sanitizeAgentHardTimeoutMs(options.hardTimeoutMs ?? 0);
     this.warnRatio = typeof options.warnRatio === "number" && options.warnRatio > 0 ? options.warnRatio : 1 / 3;
+    this.waitKey =
+      typeof options.waitKey === "string" && options.waitKey.trim() !== ""
+        ? options.waitKey.trim()
+        : null;
     const now = this.now();
     this.startAt = now;
     this.lastActivityAt = now;
@@ -120,22 +149,61 @@ export class StreamSilenceDetector {
     this.lastActivityAt = now;
   }
 
+  /**
+   * Consulte le registre des attentes EXTERNES (outil en cours de génération)
+   * et tient l'état interne à jour : `active` → le temps d'attente est exclu de
+   * `elapsedMs` ; retour à `none` (attente LIBÉRÉE) → le silence repart de zéro,
+   * comme un `resume()` ; `expired` (plafond dépassé) → on ne remet PAS le
+   * compteur à zéro, le run doit être coupé.
+   */
+  private syncExternalWait(nowMs: number): StreamWaitState {
+    if (this.waitKey === null) return "none";
+    const state = streamWaitState(this.waitKey, nowMs);
+    if (state === "active") {
+      if (this.waitFrom === null) this.waitFrom = nowMs;
+      return state;
+    }
+    if (this.waitFrom !== null) {
+      this.waitMs += Math.max(0, nowMs - this.waitFrom);
+      this.waitFrom = null;
+      if (state === "none") {
+        // Libération PROPRE : le silence repart de l'instant EXACT de la
+        // libération (pas du tick où on s'en aperçoit) — même sémantique qu'un
+        // `resume()`. Une EXPIRATION (`expired`) ne remet rien à zéro : le run
+        // doit être coupé.
+        const releasedAt = streamWaitLastReleaseAt(this.waitKey) ?? nowMs;
+        this.lastActivityAt = Math.max(this.lastActivityAt, releasedAt);
+      }
+    }
+    return state;
+  }
+
+  /** Neutralisé (pause interne OU attente externe déclarée) ? */
+  private get neutralized(): boolean {
+    return this.pausedAt !== null || this.waitFrom !== null;
+  }
+
   /** Le détecteur est-il neutralisé (attente légitime en cours) ? */
   get waiting(): boolean {
-    return this.pausedAt !== null;
+    this.syncExternalWait(this.now());
+    return this.neutralized;
   }
 
   /** Millisecondes depuis le dernier événement (0 tant qu'une pause est active). */
   get silentMs(): number {
-    if (this.pausedAt !== null) return 0;
-    return Math.max(0, this.now() - this.lastActivityAt);
+    const nowMs = this.now();
+    this.syncExternalWait(nowMs);
+    if (this.neutralized) return 0;
+    return Math.max(0, nowMs - this.lastActivityAt);
   }
 
   /** Durée effective du run, attentes légitimes exclues. */
   get elapsedMs(): number {
-    const now = this.now();
-    const pendingPause = this.pausedAt !== null ? now - this.pausedAt : 0;
-    return Math.max(0, now - this.startAt - this.pausedMs - pendingPause);
+    const nowMs = this.now();
+    this.syncExternalWait(nowMs);
+    const pendingPause = this.pausedAt !== null ? nowMs - this.pausedAt : 0;
+    const pendingWait = this.waitFrom !== null ? nowMs - this.waitFrom : 0;
+    return Math.max(0, nowMs - this.startAt - this.pausedMs - pendingPause - this.waitMs - pendingWait);
   }
 
   /** Seuil d'alerte progressive (ms) dans le délai courant. */
@@ -149,9 +217,18 @@ export class StreamSilenceDetector {
    * silence. Une pause active renvoie toujours `alive`.
    */
   evaluate(): StreamSilenceVerdict {
+    const nowMs = this.now();
+    const waitState = this.syncExternalWait(nowMs);
     const elapsedMs = this.elapsedMs;
     const silentMs = this.silentMs;
-    if (this.pausedAt !== null) return { status: "alive", silentMs: 0, elapsedMs };
+    if (this.neutralized) return { status: "alive", silentMs: 0, elapsedMs };
+    if (waitState === "expired") {
+      // L'attente déclarée a dépassé son PLAFOND sans être libérée : la pause
+      // n'est pas une porte ouverte. On consomme l'entrée expirée pour ne pas
+      // empoisonner les runs suivants du même projet, et on coupe.
+      if (this.waitKey !== null) clearExpiredStreamWaits(this.waitKey, nowMs);
+      return { status: "silence", silentMs, elapsedMs };
+    }
     if (this.hardTimeoutMs > 0 && elapsedMs >= this.hardTimeoutMs) {
       return { status: "hard-timeout", silentMs, elapsedMs };
     }

@@ -203,7 +203,10 @@ export interface DisplayMessage {
   thinkingStartedAt?: number;
   thinkingDurationMs?: number;
   // Attachment references (uploaded file IDs)
-  attachmentRefs?: { id: string; name: string; category: string; size: number }[];
+  // `url` (LOT 5) : URL d'affichage EXPLICITE du fichier — les images générées
+  // dans le projet (assets/images/) pointent ainsi sur `/api/preview/...`,
+  // SANS copie en pièce jointe. Absent → `/api/attachments/<id>/file`.
+  attachmentRefs?: { id: string; name: string; category: string; size: number; url?: string }[];
   // LOT 2 : identifiant CLIENT du message utilisateur (UUID généré à l'envoi).
   // Porté par la bulle optimiste ET par sa copie commitée (pi_history le
   // renvoie quand le backend l'a associé à l'entrée de session) : la dédup

@@ -20,9 +20,13 @@ import { attachmentLabelParts, buildUserMessageText } from "../../utils/attachme
 import { useTranslation } from "../../i18n";
 import { pushOverlay, popOverlay, isTopOverlay } from "../../hooks/useOverlayStack";
 import { useIsMobile } from "../../hooks/useMediaQuery";
-// Brique HolafViewport (holaf-lib v0.1.3) — copie pinnée dans vendor/holaf.
-// Zoom/pan/fit de l'image plein écran (mode content, souris-only).
+// Briques holaf-lib — copies pinnées dans vendor/holaf.
+//  - HolafViewport (v0.1.3) : zoom/pan/fit de l'image plein écran ;
+//  - HolafLightbox (v0.2.0) : visionneuse d'image du fil (machine à états de
+//    vue, garde de rendu périmé, clavier, délégation zoom/pan au viewport).
 import { HolafViewport } from "../../vendor/holaf/holaf-viewport.js";
+import { HolafLightbox } from "../../vendor/holaf/holaf-lightbox.js";
+import type { HolafLightboxHandle } from "../../vendor/holaf/holaf-lightbox.js";
 import { toast } from "../../utils/holaf-toast";
 import { getPreviewMode, openImagePopup } from "../../utils/preview-mode";
 import type { Project } from "../../types";
@@ -215,6 +219,11 @@ const RESYNC_TOAST_DURATION_MS = 4500;
 
 export function ChatView({ send, on, activeProject, isStreaming, streamingStalled, session, projectId, activeMode, connected, pendingMessages, onQuit, activity = null }: Props) {
   const { t } = useTranslation();
+  // `t` est recréé à chaque rendu du fournisseur d'i18n : la visionneuse le lit
+  // par référence pour ne PAS recréer la brique (et recharger l'image) quand
+  // seul le rendu du chat change.
+  const tRef = useRef(t);
+  tRef.current = t;
 
   // ── State ──
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
@@ -749,6 +758,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
         }).catch(()=>{});
         return;
       }
+      // Visionneuse d'image : les touches de ZOOM (+ / - / 0) sont déléguées à
+      // la brique HolafLightbox — uniquement quand la visionneuse est au sommet
+      // de la pile d'overlays (sinon un modal plus récent a la priorité).
+      if (isTopOverlay(viewerTokenRef.current)) {
+        const lb = viewerLightboxRef.current;
+        if (lb && lb.handleKey(e)) return;
+      }
       // Lot B : la visionneuse ne réagit à Échap que si elle est au sommet de
       // la pile d'overlays (voir hooks/useOverlayStack.ts) — sinon un autre
       // modal plus récent doit être fermé en priorité.
@@ -768,9 +784,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   const viewerTokenRef = useRef<symbol | null>(null);
   // ── Plein écran natif du viewer d'images ──
   const viewerContainerRef = useRef<HTMLDivElement | null>(null);
-  // ── HolafViewport : conteneur + <img> de la visionneuse d'images ──
+  // ── Visionneuse d'image : brique HolafLightbox (holaf-lib v0.2.0) ──
   const viewerImageWrapRef = useRef<HTMLDivElement | null>(null);
-  const viewerImgRef = useRef<HTMLImageElement | null>(null);
+  const viewerLightboxRef = useRef<HolafLightboxHandle | null>(null);
   const viewerVpRef = useRef<ReturnType<typeof HolafViewport.create> | null>(null);
   const [viewerZoom, setViewerZoom] = useState(100);
   // Mobile (<768px) : la brique est souris-only (pas de touch/pinch) → on
@@ -800,37 +816,87 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     };
   }, [viewerFile]);
 
-  // ── HolafViewport : zoom/pan/fit de l'image plein écran ──
-  // Échappatoire React documenté par la brique : useEffect + ref → create()
-  // → destroy() au cleanup. Le viewport ne capte PAS Escape (la fermeture Esc
-  // reste gérée par useOverlayStack / ModalDialog).
+  // ── Visionneuse d'image : la brique HolafLightbox ──
+  // Ce que la BRIQUE porte : le rendu du média (renderMedia + AbortSignal +
+  // garde de rendu périmé), la machine à états de vue, le clavier de zoom
+  // (`handleKey`) et la délégation zoom/pan à HolafViewport (instance créée
+  // par vue, restituée via `onViewport`).
+  // Ce que l'HÔTE garde : sa modale (en-tête, badge de zoom, fit, +/-, plein
+  // écran natif), les pièces jointes TEXTE et la pile d'overlays (Échap n'est
+  // PAS délégué : `shouldHandleKey` ne laisse passer que les touches de zoom).
   useEffect(() => {
     if (!viewerFile || viewerFile.type !== "image") return;
     const container = viewerImageWrapRef.current;
-    const img = viewerImgRef.current;
-    if (!container || !img) return;
-    const vp = HolafViewport.create(container, {
-      mode: "content",
-      content: img,
-      wheel: true,
-      doubleClickZoom: true,
-      drag: !isMobile,
-      dragButton: 0,
+    if (!container) return;
+    const alt = viewerFile.name || tRef.current("viewer.image");
+    setViewerZoom(100);
+
+    const lb = HolafLightbox.create({
+      // Conteneur FOURNI par l'hôte : la brique pilote sa visibilité et y rend
+      // le média. `display: block` conserve exactement la mise en page d'avant.
+      views: { zoom: { container, display: "block" } },
+      getId: (item) => (item as { src: string }).src,
+      urlFor: (item) => (item as { src: string }).src,
+      viewport: HolafViewport,
+      viewportOptions: (_mode, _container, element) => ({
+        content: element,
+        dragTarget: element,
+        wheel: true,
+        doubleClickZoom: true,
+        drag: !isMobile,
+        dragButton: 0,
+        onChange: (vp: { getScale: () => number }) =>
+          setViewerZoom(Math.round(vp.getScale() * 100)),
+      }),
+      // Clavier : seules les touches de ZOOM sont déléguées à la brique (Échap
+      // et les flèches restent à Pi-Web : pile d'overlays, pas de galerie ici).
+      shouldHandleKey: (e) =>
+        ["+", "=", "Add", "-", "_", "Subtract", "0"].includes(e.key),
+      renderMedia: ({ container: surface, item, onReady, signal }) => {
+        const img = document.createElement("img");
+        img.className = "max-w-full max-h-full object-contain mx-auto";
+        img.style.userSelect = "none";
+        img.draggable = false;
+        img.alt = alt;
+        const ready = () => {
+          if (signal?.aborted) return; // rendu périmé : la brique l'ignore aussi
+          onReady({ width: img.naturalWidth || 0, height: img.naturalHeight || 0 });
+        };
+        img.addEventListener("load", ready);
+        // Échec de chargement : on signale « prêt » à vide (comme le renderer
+        // par défaut de la brique) pour ne jamais laisser la vue en attente.
+        img.addEventListener("error", ready);
+        img.src = (item as { src: string }).src;
+        surface.appendChild(img);
+        // Image déjà en cache : `load` ne repartira pas → on signale tout de suite.
+        if (img.complete && img.naturalWidth > 0) ready();
+        return {
+          el: img,
+          destroy: () => {
+            img.removeEventListener("load", ready);
+            img.removeEventListener("error", ready);
+            if (img.parentNode) img.parentNode.removeChild(img);
+          },
+        };
+      },
+      onViewport: (_mode, instance, element) => {
+        const vp = instance as unknown as ReturnType<typeof HolafViewport.create> | null;
+        viewerVpRef.current = vp;
+        const img = element as HTMLImageElement | null;
+        // Image déjà chargée quand le viewport est créé : on lui donne sa taille
+        // (sinon le `fit` partirait d'une taille inconnue).
+        if (vp && img && img.naturalWidth > 0) vp.setImageSize(img.naturalWidth, img.naturalHeight);
+      },
     });
-    viewerVpRef.current = vp;
-    // Badge zoom % : abonnement multi-subscription (on/off) — mis à jour à
-    // chaque changement de transform (molette, dblclick, drag, boutons).
-    const updateZoom = (v: ReturnType<typeof HolafViewport.create>) =>
-      setViewerZoom(Math.round(v.getScale() * 100));
-    vp.on(updateZoom);
-    // Taille naturelle de l'image (si déjà chargée) pour un letterbox correct.
-    if (img.complete && img.naturalWidth > 0) {
-      vp.setImageSize(img.naturalWidth, img.naturalHeight);
-    }
+    viewerLightboxRef.current = lb;
+    lb.setItems([{ src: viewerFile.src, name: viewerFile.name }]);
+    void lb.openZoom();
+
     return () => {
-      vp.off(updateZoom);
+      viewerLightboxRef.current = null;
       viewerVpRef.current = null;
-      vp.destroy();
+      lb.close();
+      lb.destroy();
     };
   }, [viewerFile, isMobile]);
 
@@ -1446,9 +1512,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
             </div>
             <div className="flex-1 overflow-auto p-4">
               {viewerFile.type === "image" ? (
-                <div ref={viewerImageWrapRef} className="w-full h-full overflow-hidden relative select-none" style={{ userSelect: "none", WebkitUserSelect: "none" }}>
-                  <img ref={viewerImgRef} src={viewerFile.src} alt={viewerFile.name||t('viewer.image')} draggable={false} onLoad={(e) => { const img = e.currentTarget; const vp = viewerVpRef.current; if (vp && img.naturalWidth > 0) vp.setImageSize(img.naturalWidth, img.naturalHeight); }} className="max-w-full max-h-full object-contain mx-auto" style={{ userSelect: "none", WebkitUserSelect: "none" }} />
-                </div>
+                <div ref={viewerImageWrapRef} className="w-full h-full overflow-hidden relative select-none" style={{ userSelect: "none", WebkitUserSelect: "none" }} />
               ) : <pre className="text-xs text-hacker-text-bright font-mono whitespace-pre-wrap">{viewerFile.content}</pre>}
             </div>
           </div>
@@ -1730,9 +1794,12 @@ export const GroupedMessages = memo(function GroupedMessages({ messages, display
 });
 
 // ── Vignettes d'attachments (partagé bulle user / messages système injectés) ──
-const AttachmentRefsRow = memo(function AttachmentRefsRow({ refs, onFileClick }: { refs: { id: string; name: string; category: string; size: number }[]; onFileClick: (f: { type:"image"; src:string; name?:string } | { type:"text"; content:string; name?:string; language?:string }) => void }) {
+// LOT 5 : une ref peut porter `url` (images GÉNÉRÉES dans le projet : la
+// miniature pointe DIRECTEMENT sur le fichier via /api/preview/<projet>/<chemin>,
+// sans copie en pièce jointe). Sans `url` → /api/attachments/<id>/file.
+const AttachmentRefsRow = memo(function AttachmentRefsRow({ refs, onFileClick }: { refs: { id: string; name: string; category: string; size: number; url?: string }[]; onFileClick: (f: { type:"image"; src:string; name?:string } | { type:"text"; content:string; name?:string; language?:string }) => void }) {
   const { t } = useTranslation();
-  return <div className="flex flex-wrap gap-1.5 mt-2">{refs.map((ref,i) => { const icon = ref.category==="image"?"🖼️":ref.category==="pdf"?"📄":ref.category==="audio"?"🎵":ref.category==="video"?"🎬":ref.category==="text"?"📝":"📎"; const fu = `/api/attachments/${ref.id}/file`; if(ref.category==="image") return <div key={i} className="relative group"><img src={fu} alt={ref.name} title={ref.name} className="w-28 h-20 object-cover rounded border border-hacker-border cursor-pointer hover:border-hacker-accent transition-colors" onClick={() => onFileClick({type:"image",src:fu,name:ref.name})} /><a href={fu} download={ref.name} className="absolute -top-1 -right-1 p-0.5 bg-hacker-bg/80 border border-hacker-border rounded text-hacker-text-dim hover:text-hacker-accent opacity-0 group-hover:opacity-100 transition-opacity" title={t('common.download')}><HolafIcon name="download" size={10} /></a></div>; return <div key={i} className="relative group"><button className="flex items-center gap-1.5 text-xs bg-hacker-bg/40 border border-hacker-border px-2 py-1 rounded hover:border-hacker-accent transition-colors text-hacker-text-bright" onClick={() => { if(ref.category==="pdf") window.open(fu,"_blank"); }}><span>{icon}</span><span>{ref.name}</span><span className="text-hacker-text-dim">{formatFileSize(ref.size)}</span></button><a href={fu} download={ref.name} className="absolute -top-1 -right-1 p-0.5 bg-hacker-bg/80 border border-hacker-border rounded text-hacker-text-dim hover:text-hacker-accent opacity-0 group-hover:opacity-100 transition-opacity" title={t('common.download')}><HolafIcon name="download" size={10} /></a></div>; })}</div>;
+  return <div className="flex flex-wrap gap-1.5 mt-2">{refs.map((ref,i) => { const icon = ref.category==="image"?"🖼️":ref.category==="pdf"?"📄":ref.category==="audio"?"🎵":ref.category==="video"?"🎬":ref.category==="text"?"📝":"📎"; const fu = ref.url || `/api/attachments/${ref.id}/file`; if(ref.category==="image") return <div key={i} className="relative group"><img src={fu} alt={ref.name} title={ref.name} className="w-28 h-20 object-cover rounded border border-hacker-border cursor-pointer hover:border-hacker-accent transition-colors" onClick={() => onFileClick({type:"image",src:fu,name:ref.name})} /><a href={fu} download={ref.name} className="absolute -top-1 -right-1 p-0.5 bg-hacker-bg/80 border border-hacker-border rounded text-hacker-text-dim hover:text-hacker-accent opacity-0 group-hover:opacity-100 transition-opacity" title={t('common.download')}><HolafIcon name="download" size={10} /></a></div>; return <div key={i} className="relative group"><button className="flex items-center gap-1.5 text-xs bg-hacker-bg/40 border border-hacker-border px-2 py-1 rounded hover:border-hacker-accent transition-colors text-hacker-text-bright" onClick={() => { if(ref.category==="pdf") window.open(fu,"_blank"); }}><span>{icon}</span><span>{ref.name}</span><span className="text-hacker-text-dim">{formatFileSize(ref.size)}</span></button><a href={fu} download={ref.name} className="absolute -top-1 -right-1 p-0.5 bg-hacker-bg/80 border border-hacker-border rounded text-hacker-text-dim hover:text-hacker-accent opacity-0 group-hover:opacity-100 transition-opacity" title={t('common.download')}><HolafIcon name="download" size={10} /></a></div>; })}</div>;
 });
 
 // ── Lot 2 (orchestrateur interactif) : message de RÉSULTAT de sous-agent ──────

@@ -1,0 +1,11 @@
+{
+  "name": "image-generation",
+  "version": "1.0.0",
+  "description": "ComfyUI image generation tools (generer_image, consulter_workflow) for Pi-Web",
+  "type": "module",
+  "main": "index.ts",
+  "pi": {
+    "name": "image-generation",
+    "description": "Generate images with project ComfyUI workflows and consult their instructions"
+  }
+}

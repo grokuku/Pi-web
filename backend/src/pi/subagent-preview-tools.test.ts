@@ -64,6 +64,12 @@ const SPREADS: Record<string, string[]> = {
   PREVIEW_TOOLS: EXTENSION_SOURCE.includes("const PREVIEW_TOOLS: string[] = [")
     ? readStringArrayConstant("PREVIEW_TOOLS")
     : [],
+  // Tools d'images (lot 5, extension image-generation) : présents dans le rôle
+  // `execute` uniquement. Sans entrée ici, le spread `...IMAGE_TOOLS` rendrait
+  // ces tests illisibles (spread inconnu) — on le résout comme les autres.
+  IMAGE_TOOLS: EXTENSION_SOURCE.includes("const IMAGE_TOOLS: string[] = [")
+    ? readStringArrayConstant("IMAGE_TOOLS")
+    : [],
 };
 
 /** Bloc source d'un rôle (`name: "<role>"` → rôle suivant). */

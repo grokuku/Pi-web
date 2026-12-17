@@ -53,11 +53,14 @@ const CBM_TOOLS = readStringArrayConstant("CBM_TOOLS");
 const EXPLORATION_TOOLS = readStringArrayConstant("EXPLORATION_TOOLS");
 const LIBRARY_TOOLS = readStringArrayConstant("LIBRARY_TOOLS");
 const PREVIEW_TOOLS = readStringArrayConstant("PREVIEW_TOOLS");
+// Tools d'images (lot 5) : extension image-generation, rôle `execute` seulement.
+const IMAGE_TOOLS = readStringArrayConstant("IMAGE_TOOLS");
 const SPREADS: Record<string, string[]> = {
   LIBRARY_TOOLS,
   CBM_TOOLS,
   EXPLORATION_TOOLS,
   PREVIEW_TOOLS,
+  IMAGE_TOOLS,
 };
 
 /** Bloc source de chaque rôle (`name: "<role>"` → rôle suivant). */
@@ -172,6 +175,7 @@ describe("non-régression : les autres tools de chaque rôle sont inchangés", (
   const EXPLORATION = ["exploration_note", "exploration_notes"];
   const LIBRARY = ["librarian_search", "librarian_archive"];
   const PREVIEW = ["open_preview", "preview_html"];
+  const IMAGE = ["generer_image", "consulter_workflow"];
 
   it("planning", () => {
     expect(roleTools("planning")).toEqual([
@@ -197,6 +201,7 @@ describe("non-régression : les autres tools de chaque rôle sont inchangés", (
       "ls",
       "analyze_file",
       "web_screenshot",
+      ...IMAGE,
       ...PREVIEW,
       ...LIBRARY,
       ...CBM,

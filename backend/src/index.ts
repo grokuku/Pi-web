@@ -21,6 +21,7 @@ import projectsRouter from "./routes/projects.js";
 import { StorageCorruptError } from "./utils/atomic-store.js";
 import gitCredentialsRouter from "./routes/git-credentials.js";
 import settingsRouter from "./routes/settings.js";
+import imagesRouter from "./routes/images.js";
 import ollamaRouter from "./routes/ollama.js";
 import modelLibraryRouter from "./routes/model-library.js";
 import providersRouter from "./routes/providers.js";
@@ -220,6 +221,9 @@ app.use("/api/projects", projectsRouter);
 // un jeton couvre tous les dépôts de l'hôte). Couvert par apiAuth comme le reste.
 app.use("/api/git-credentials", gitCredentialsRouter);
 app.use("/api/settings", settingsRouter);
+// Générateur d'images (serveur ComfyUI) : config + test de connexion.
+// Couvert par apiAuth comme le reste de /api.
+app.use("/api/images", imagesRouter);
 app.use("/api/ollama", ollamaRouter);
 app.use("/api/model-library", modelLibraryRouter);
 app.use("/api/providers", providersRouter);

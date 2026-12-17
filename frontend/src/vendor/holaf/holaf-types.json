@@ -30,6 +30,16 @@
       "file": "holaf-chat-toolchip.d.ts",
       "version": "0.2.0",
       "sha256": "a4b0acd710dd02b992483f901692697f9da57c99cd45d506c4fbf86d4ad60047"
+    },
+    "imagegen": {
+      "file": "holaf-imagegen.d.ts",
+      "version": "0.1.0",
+      "sha256": "47f1c9389a27a3318caba98c005338a75e2fef08ea0d4d941dfee10384fdcc95"
+    },
+    "lightbox": {
+      "file": "holaf-lightbox.d.ts",
+      "version": "0.2.0",
+      "sha256": "27b583e41fb699a24558eca3e3e0e098e3684375d4cb1f8c17f6147073ee280d"
     }
   }
 }

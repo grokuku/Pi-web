@@ -4,5 +4,7 @@
   "icons": "0.1.7",
   "tokens": "0.6.0",
   "charts": "0.5.0",
-  "toolchip": "0.2.0"
+  "toolchip": "0.2.0",
+  "imagegen": "0.1.0",
+  "lightbox": "0.2.0"
 }

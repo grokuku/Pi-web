@@ -20,6 +20,7 @@ import LayoutTab from "./settings/LayoutTab";
 import ApiKeysTab from "./settings/ApiKeysTab";
 import ResourceSection from "./settings/ResourceSection";
 import LibrySection from "./settings/LibrySection";
+import ImagesSection from "./settings/ImagesSection";
 
 // ── Bornes du délai d'attente en file (secondes) ───────
 // Alignées sur MIN_QUEUE_TIMEOUT_MS / MAX_QUEUE_TIMEOUT_MS du backend
@@ -65,7 +66,7 @@ interface McpConfigSummary {
   errors: string[];
 }
 
-type TabId = "models" | "extensions" | "analysis" | "general" | "memory" | "security" | "layout" | "api-keys" | "shortcuts";
+type TabId = "models" | "extensions" | "analysis" | "general" | "images" | "memory" | "security" | "layout" | "api-keys" | "shortcuts";
 
 // ── MCP (LECTURE SEULE) ────────────────────────────────
 // État affiché tel quel : serveurs déclarés dans ~/.pi/agent/mcp.json (lus par
@@ -535,6 +536,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
     { id: "analysis", icon: "🔬", label: t('settings.tabs.analysis') },
     { id: "extensions", icon: "📦", label: t('settings.tabs.extensions') },
     { id: "general", icon: "⚙", label: t('settings.tabs.general') },
+    { id: "images", icon: "🖼", label: t('settings.tabs.images') },
     { id: "memory", icon: <HolafIcon name="brain" size={14} />, label: t('settings.tabs.memory') },
     { id: "security", icon: <HolafIcon name="shield" size={14} />, label: t('settings.tabs.security') },
     { id: "shortcuts", icon: <HolafIcon name="keyboard" size={14} />, label: t('settings.tabs.shortcuts') },
@@ -1311,6 +1313,13 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
               <div className="text-[11px] text-hacker-text-dim text-center py-4 border border-hacker-border/30 border-dashed">
                 {t('settings.general.additional')}
               </div>
+            </div>
+          )}
+
+          {/* Images Tab — génération d'images via un serveur ComfyUI */}
+          {tab === "images" && (
+            <div className="p-3">
+              <ImagesSection activeProjectId={activeProjectId} />
             </div>
           )}
 

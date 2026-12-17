@@ -293,6 +293,20 @@ const LIBRARY_TOOLS: string[] = ["librarian_search", "librarian_archive"];
 // produit ni ne vérifie de rendu (cf. backend/src/pi/tool-whitelist.ts).
 const PREVIEW_TOOLS: string[] = ["open_preview", "preview_html"];
 
+// Tools de GÉNÉRATION D'IMAGES (extension extensions/image-generation, LOT 5) :
+// `generer_image` + `consulter_workflow`.
+//
+// DÉCISION UTILISATEUR 7 : SEUL `execute` les reçoit (c'est lui qui produit : il
+// écrit le code, les pages, les visuels). `planning` ne produit rien, `review`
+// relit le code, `integrate` synthétise → hors périmètre.
+// `HARNESS_TOOL_WHITELIST` (l'orchestrateur) reste SANS ces tools : il ne génère
+// pas, il DÉLÈGUE (cf. backend/src/pi/tool-whitelist.ts — ne pas les y ajouter).
+//
+// NB : ce sont des tools d'EXTENSION (comme `web_screenshot`), donc présents dans
+// le registre des tempSessions (le loader du SDK charge les extensions de
+// settings.json) — aucune injection `customTools` nécessaire.
+const IMAGE_TOOLS: string[] = ["generer_image", "consulter_workflow"];
+
 // Les CONSIGNES COMMUNES injectées dans les 4 prompts de rôle (Libry, graphe
 // CBM, carnet d'exploration) et les corps de rôle vivent dans le module backend
 // PUR backend/src/pi/harness-prompts.ts, rendus par buildHarnessRolePrompt(role).
@@ -319,7 +333,8 @@ const FUNCTIONS: FunctionDef[] = [
     // écriture/édition + bash + exploration (CBM + fichiers) + analyse + Libry + rendu
     // (cette fonction PRODUIT les pages : elle doit pouvoir les MONTRER — open_preview /
     // preview_html ouvrent la fenêtre de l'utilisateur, web_screenshot n'est qu'une image).
-    tools: ["read", "edit", "write", "bash", "grep", "find", "ls", "analyze_file", "web_screenshot", ...PREVIEW_TOOLS, ...LIBRARY_TOOLS, ...CBM_TOOLS, ...EXPLORATION_TOOLS],
+    // + IMAGE_TOOLS : c'est la fonction qui PRODUIT, elle seule génère les images (lot 5).
+    tools: ["read", "edit", "write", "bash", "grep", "find", "ls", "analyze_file", "web_screenshot", ...IMAGE_TOOLS, ...PREVIEW_TOOLS, ...LIBRARY_TOOLS, ...CBM_TOOLS, ...EXPLORATION_TOOLS],
   },
   {
     name: "review",
@@ -1789,6 +1804,22 @@ export default function (pi: ExtensionAPI) {
                 `(${requestedPreview.join(", ")})`,
               );
             }
+            // Tools d'images (lot 5) : même point de contrôle — s'ils manquent au
+            // registre (extension image-generation non chargée), le rôle `execute`
+            // déclarerait `generer_image` sans jamais l'avoir : on le loggue.
+            const requestedImage = IMAGE_TOOLS.filter((t) => effectiveFunc.tools.includes(t));
+            const missingImage = requestedImage.filter((t) => !activeNames.includes(t));
+            if (missingImage.length > 0) {
+              console.warn(
+                `[harness-orchestrator] Sous-agent ${effectiveFunc.label} : tools d'images absents du registre ` +
+                `(${missingImage.join(", ")}) — le sous-agent ne peut pas générer d'image`,
+              );
+            } else if (requestedImage.length > 0) {
+              console.log(
+                `[harness-orchestrator] Sous-agent ${effectiveFunc.label} : ${requestedImage.length} tools d'images actifs ` +
+                `(${requestedImage.join(", ")})`,
+              );
+            }
           } catch {}
 
           // Le prompt système est porté par l'extension inline (subagentPromptState),
@@ -2121,6 +2152,12 @@ export default function (pi: ExtensionAPI) {
             const detector = new StreamSilenceDetector({
               silenceTimeoutMs: silenceCfg.silenceTimeoutMs,
               hardTimeoutMs: silenceCfg.hardTimeoutMs,
+              // LOT 6 : même canal que la session principale — un OUTIL en cours
+              // de génération d'image déclare son attente dans le registre
+              // partagé `stream-wait.ts` (clé = projectId), et le détecteur du
+              // sous-agent la consulte. Un sous-agent silencieux HORS attente
+              // déclarée reste coupé par le même filet.
+              ...(subagentProjectId ? { waitKey: subagentProjectId } : {}),
             });
 
             // P3 : garde de course — aucun callback de timer ne doit rejeter
