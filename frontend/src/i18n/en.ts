@@ -370,6 +370,18 @@ export const en = {
         imagePathEscape: "The output path would leave the project: write refused.",
         imageWriteFailed: "Could not save the image file into the project.",
       },
+      gitCredentials: {
+        invalid:
+          "Invalid access token: it must be provided and must not exceed 4096 characters.",
+        invalidHost:
+          "Invalid host: use a bare hostname (for example gitlab.example.com), without scheme, path or port.",
+        exists:
+          "A token is already stored for this host. Confirm the replacement: the new token applies to EVERY repository of this host.",
+        storeUnreadable:
+          "The credentials file could not be written: the token was NOT saved. Move away (or restore) the \"data/credentials.enc\" file of the Pi-Web data directory, restart Pi-Web, then save the token again.",
+        remoteHostUnknown:
+          "Cannot determine the host of this repository: check the remote URL (for example https://gitlab.example.com/group/project.git). Nothing was saved.",
+      },
     },
   },
 
@@ -1430,6 +1442,16 @@ export const en = {
     errGitRemoteRequired: "Git remote URL is required",
     createFailed: "Failed to create project",
     conflictWarning: (dir: string) => `The directory "${dir}" is not empty. Cloning a repository here may cause conflicts.`,
+    gitToken: "Access token (optional)",
+    gitTokenHint:
+      "Stored (encrypted) for the repository host BEFORE the clone. Required for a private repository; leave empty for a public one.",
+    gitTokenPlaceholderGitlab: "glpat-xxxxxxxxxxxxxxxxxxxx",
+    gitTokenPlaceholderGithub: "ghp_xxxxxxxxxxxxxxxxxxxx",
+    gitTokenPlaceholderGeneric: "access token",
+    errGitTokenSaveFailed: "Failed to save the token — the project was not created",
+    gitBranchAuto: "default branch",
+    gitBranchHint:
+      "Leave empty to use the remote repository's default branch (main, master, develop…).",
   },
 
   // ── Delete Project ──
@@ -1584,7 +1606,10 @@ export const en = {
       title: "GIT AUTHENTICATION REQUIRED",
       intro:
         "The remote repository requires authentication. Enter your credentials to enable push/pull operations.",
-      usernameRequired: "Both username and token are required",
+      tokenRequired: "The access token is required",
+      usernameOptional: "USERNAME (OPTIONAL)",
+      usernameOptionalHint:
+        "Leave empty: Pi-Web picks the value expected by the host (oauth2 for GitLab, x-access-token for GitHub) — an access token has no username.",
       saveFailed: "Failed to save credentials",
       githubHint1: "GitHub requires a",
       githubPat: "Personal Access Token (PAT)",
@@ -1612,7 +1637,6 @@ export const en = {
       sshRemote3: ").",
       sshTokenHint:
         "A token can only be used over HTTPS. Switch the remote first, then save your token:",
-      usernameLabel: "USERNAME",
       passwordLabel: "PASSWORD / TOKEN",
       placeholderGithubUser: "your-github-username",
       placeholderGitlabUser: "your-gitlab-username",

@@ -211,10 +211,22 @@ class CredentialStore {
    * Persists to encrypted disk storage automatically.
    */
   set(hostname: string, username: string, password: string): void {
+    const previous = this.entries.get(hostname);
     this.entries.set(hostname, { username, password });
     // NOTE sécurité : le plaintext n'est JAMAIS écrit ailleurs que dans le
     // fichier chiffré. Plus de temp file d'identifiants (cf. cleanUp).
-    this.persistToDisk();
+    try {
+      this.persistToDisk();
+    } catch (e) {
+      // ⚠️ Écriture disque REFUSÉE (cf. garde-fou `loadFailure`) : sans
+      // restauration, la mémoire prétendrait le jeton enregistré alors que le
+      // disque ne le contient pas. La route répondrait ensuite 409 « existe
+      // déjà » sur un hôte qui n'a, en réalité, rien de sauvegardé — et le
+      // jeton serait perdu au prochain redémarrage. On annule donc l'entrée.
+      if (previous === undefined) this.entries.delete(hostname);
+      else this.entries.set(hostname, previous);
+      throw e;
+    }
     console.log(`[CredentialStore] Stored credentials for ${hostname} (persisted=${!!this.masterKey})`);
   }
 

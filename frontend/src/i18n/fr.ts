@@ -363,6 +363,18 @@ export const fr = {
         imagePathEscape: "Le chemin de sortie sortirait du projet : écriture refusée.",
         imageWriteFailed: "Impossible d'enregistrer le fichier image dans le projet.",
       },
+      gitCredentials: {
+        invalid:
+          "Jeton d'accès invalide : il doit être renseigné et ne pas dépasser 4096 caractères.",
+        invalidHost:
+          "Hôte invalide : indiquez un nom d'hôte nu (par exemple gitlab.exemple.fr), sans schéma, sans chemin et sans port.",
+        exists:
+          "Un jeton est déjà enregistré pour cet hôte. Confirmez le remplacement : le nouveau jeton s'appliquera à TOUS les dépôts de cet hôte.",
+        storeUnreadable:
+          "Le fichier des identifiants n'a pas pu être écrit : le jeton n'a PAS été enregistré. Déplacez (ou restaurez) le fichier « .data/credentials.enc » du dossier de données de Pi-Web, redémarrez Pi-Web, puis enregistrez le jeton à nouveau.",
+        remoteHostUnknown:
+          "Impossible de déterminer l'hôte du dépôt : vérifiez l'URL distante (par exemple https://gitlab.exemple.fr/groupe/projet.git). Rien n'a été enregistré.",
+      },
     },
   },
 
@@ -1437,6 +1449,16 @@ export const fr = {
     errGitRemoteRequired: "L'URL du dépôt git est requise",
     createFailed: "Échec de la création du projet",
     conflictWarning: (dir: string) => `Le répertoire "${dir}" n'est pas vide. Cloner un dépôt ici peut causer des conflits.`,
+    gitToken: "Jeton d'accès (optionnel)",
+    gitTokenHint:
+      "Enregistré (chiffré) pour l'hôte du dépôt AVANT le clone. Obligatoire pour un dépôt privé ; laissez vide pour un dépôt public.",
+    gitTokenPlaceholderGitlab: "glpat-xxxxxxxxxxxxxxxxxxxx",
+    gitTokenPlaceholderGithub: "ghp_xxxxxxxxxxxxxxxxxxxx",
+    gitTokenPlaceholderGeneric: "jeton d'accès",
+    errGitTokenSaveFailed: "Échec de l'enregistrement du jeton — le projet n'a pas été créé",
+    gitBranchAuto: "branche par défaut",
+    gitBranchHint:
+      "Laissez vide pour utiliser la branche par défaut du dépôt distant (main, master, develop…).",
   },
 
   // ── Delete Project ──
@@ -1593,7 +1615,10 @@ export const fr = {
       title: "AUTHENTIFICATION GIT REQUISE",
       intro:
         "Le dépôt distant exige une authentification. Saisissez vos identifiants pour activer les opérations push/pull.",
-      usernameRequired: "Le nom d'utilisateur et le jeton sont requis",
+      tokenRequired: "Le jeton d'accès est requis",
+      usernameOptional: "NOM D'UTILISATEUR (OPTIONNEL)",
+      usernameOptionalHint:
+        "Laissez vide : Pi-Web choisit la valeur attendue par l'hôte (oauth2 pour GitLab, x-access-token pour GitHub) — un jeton d'accès n'a pas de nom d'utilisateur.",
       saveFailed: "Échec de l'enregistrement des identifiants",
       githubHint1: "GitHub exige un",
       githubPat: "jeton d'accès personnel (PAT)",
@@ -1621,7 +1646,6 @@ export const fr = {
       sshRemote3: ").",
       sshTokenHint:
         "Un jeton ne peut être utilisé qu'en HTTPS. Basculez d'abord le distant, puis enregistrez votre jeton :",
-      usernameLabel: "NOM D'UTILISATEUR",
       passwordLabel: "MOT DE PASSE / JETON",
       placeholderGithubUser: "votre-nom-github",
       placeholderGitlabUser: "votre-nom-gitlab",

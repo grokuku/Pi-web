@@ -320,7 +320,11 @@ export async function createProject(
     smb: smb ? { ...smb, password: smb.password ? encryptSmbPassword(smb.password) : undefined } : undefined,
     git: versioning === "git" ? {
       remote: git?.remote ? sanitizeRemoteUrl(git.remote) : "",
-      branch: git?.branch || "main",
+      // ⚠️ PAS de repli « main » : une branche vide = « branche par défaut du
+      // dépôt distant ». Ce défaut-là forçait `git clone --branch main` et
+      // faisait échouer le clone des dépôts en `master`/`develop`. La vraie
+      // branche est renseignée ensuite par `syncGitInfo` (git status).
+      branch: git?.branch?.trim() || "",
       provider: gitProvider,
       autoSync: git?.autoSync ?? false,
       lastSync: git?.lastSync || null,
@@ -564,7 +568,7 @@ export async function updateProjectGit(
       ...projects[index].git,
       ...gitInfo,
       remote: gitInfo.remote ? sanitizeRemoteUrl(gitInfo.remote) : projects[index].git?.remote || "",
-      branch: gitInfo.branch || projects[index].git?.branch || "main",
+      branch: gitInfo.branch?.trim() || projects[index].git?.branch || "",
       lastSync: gitInfo.lastSync !== undefined ? gitInfo.lastSync : projects[index].git?.lastSync || null,
     };
     projects[index].updatedAt = new Date().toISOString();

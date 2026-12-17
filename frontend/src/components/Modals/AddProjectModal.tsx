@@ -3,7 +3,9 @@ import { HolafIcon } from "../icons/HolafIcon";
 import { ModalDialog } from "../common/ModalDialog";
 import { FileBrowser } from "../common/FileBrowser";
 import { useTranslation } from "../../i18n";
+import { resolveServerError } from "../../i18n/error-codes";
 import { sortProjectsByName } from "../../utils/project-sort";
+import { hostFromRemoteUrl, sanitizeRemoteUrl } from "../../utils/git-host";
 import type { Project } from "../../types";
 
 interface Props {
@@ -45,8 +47,15 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
   // ── Step 2: Versioning ──
   const [versioning, setVersioning] = useState<VersioningType>("standalone");
   const [gitRemote, setGitRemote] = useState("");
-  const [gitBranch, setGitBranch] = useState("main");
+  // ⚠️ Vide par défaut = « branche par défaut du dépôt distant ». Forcer "main"
+  // faisait échouer le clone des dépôts en `master`/`develop`.
+  const [gitBranch, setGitBranch] = useState("");
   const [gitProvider, setGitProvider] = useState<GitProvider>("github");
+  // Jeton d'accès OPTIONNEL, saisi AVANT le clone (un dépôt privé ne peut pas
+  // être cloné sans jeton, et le jeton ne peut pas être enregistré via le
+  // projet tant que le clone n'a pas créé de remote `origin`).
+  // ⚠️ Jamais persisté côté client (état React seulement), purgé après usage.
+  const [gitToken, setGitToken] = useState("");
 
   // ── General ──
   const [loading, setLoading] = useState(false);
@@ -168,6 +177,34 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
 
     setLoading(true);
     try {
+      // ⚠️ ORDRE : le jeton part AVANT la création du projet. Sans lui, le
+      // backend crée le projet puis tente le clone sans identifiants → échec
+      // (et l'enregistrement du jeton par projet est impossible avant le clone,
+      // faute de remote `origin` : GIT_REMOTE_HOST_UNKNOWN).
+      // L'URL est nettoyée des identifiants éventuellement collés avec
+      // (https://user:token@host/…) avant tout envoi.
+      const remoteClean = sanitizeRemoteUrl(gitRemote.trim());
+      if (versioning === "git" && gitToken.trim()) {
+        const credRes = await fetch("/api/git-credentials", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          // `overwrite: true` : l'utilisateur vient de saisir un jeton neuf,
+          // c'est un remplacement volontaire (le jeton vaut pour TOUT l'hôte).
+          body: JSON.stringify({ remote: remoteClean, token: gitToken.trim(), overwrite: true }),
+        });
+        if (!credRes.ok) {
+          let payload: any = null;
+          try {
+            payload = await credRes.json();
+          } catch {
+            /* corps non-JSON : on garde le message générique */
+          }
+          throw new Error(resolveServerError(t, payload, t('addProject.errGitTokenSaveFailed')));
+        }
+        // Le jeton n'a plus aucune raison de rester dans l'état du composant.
+        setGitToken("");
+      }
+
       const body: any = {
         name: name.trim(),
         storage,
@@ -181,8 +218,9 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
       // Git config
       if (versioning === "git") {
         body.git = {
-          remote: gitRemote.trim(),
-          branch: gitBranch.trim() || "main",
+          remote: remoteClean,
+          // Vide = laisser git choisir la branche par défaut du dépôt.
+          branch: gitBranch.trim() || undefined,
           provider: gitProvider,
         };
       }
@@ -220,12 +258,20 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
       }
 
       const project = await res.json();
+      // Purge dans tous les cas : le jeton ne survit pas à la soumission.
+      setGitToken("");
       onCreated(project);
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
+  };
+
+  // Fermeture : purge le jeton saisi (jamais conservé d'une ouverture à l'autre).
+  const handleClose = () => {
+    setGitToken("");
+    onClose();
   };
 
   // ── Auto-detect provider from URL ──
@@ -240,8 +286,17 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
     detectedProvider === "gitlab" ? t('addProject.gitlab') :
     t('addProject.other');
 
+  // Placeholder du jeton dérivé de l'hôte : l'utilisateur voit immédiatement à
+  // quoi ressemble le jeton attendu (GitLab self-hosted = glpat-…).
+  const remoteHost = (hostFromRemoteUrl(gitRemote) ?? "").toLowerCase();
+  const tokenPlaceholder = remoteHost.includes("gitlab")
+    ? t('addProject.gitTokenPlaceholderGitlab')
+    : remoteHost.includes("github")
+      ? t('addProject.gitTokenPlaceholderGithub')
+      : t('addProject.gitTokenPlaceholderGeneric');
+
   return (
-    <ModalDialog id="add-project" onClose={onClose}>
+    <ModalDialog id="add-project" onClose={handleClose}>
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
@@ -252,7 +307,7 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
               {t('addProject.step', step, 2)}
             </span>
           </div>
-          <button onClick={onClose} className="text-hacker-text-dim hover:text-hacker-text">
+          <button onClick={handleClose} className="text-hacker-text-dim hover:text-hacker-text">
             <HolafIcon name="x" size={16} />
           </button>
         </div>
@@ -554,6 +609,25 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
                   />
                 </div>
 
+                {/* Jeton d'accès (OPTIONNEL, saisi AVANT le clone) */}
+                <div>
+                  <label className="text-hacker-text-dim text-[10px] block mb-1">
+                    {t('addProject.gitToken')}
+                  </label>
+                  <input
+                    type="password"
+                    value={gitToken}
+                    onChange={(e) => setGitToken(e.target.value)}
+                    className="input-hacker w-full text-xs font-mono"
+                    placeholder={tokenPlaceholder}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                  />
+                  <div className="text-hacker-text-dim/60 text-[9px] mt-1">
+                    {t('addProject.gitTokenHint')}
+                  </div>
+                </div>
+
                 {/* Branch */}
                 <div>
                   <label className="text-hacker-text-dim text-[10px] block mb-1">
@@ -566,6 +640,9 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
                     className="input-hacker w-full text-xs"
                     placeholder={t('addProject.gitBranchPlaceholder')}
                   />
+                  <div className="text-hacker-text-dim/60 text-[9px] mt-1">
+                    {t('addProject.gitBranchHint')}
+                  </div>
                 </div>
               </div>
             )}
@@ -580,7 +657,7 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
                 </span></div>
                 <div>{t('addProject.pathLabel')}: <span className="text-hacker-accent truncate block">{effectiveCwd || t('common.none')}</span></div>
                 <div>{t('addProject.versioning')}: <span className="text-hacker-accent">
-                  {versioning === "git" ? `${providerLabel} · ${gitBranch || "main"}` : t('addProject.standalone')}
+                  {versioning === "git" ? `${providerLabel} · ${gitBranch.trim() || t('addProject.gitBranchAuto')}` : t('addProject.standalone')}
                 </span></div>
               </div>
             </div>
@@ -602,7 +679,7 @@ export function AddProjectModal({ onClose, onCreated }: Props) {
             )}
           </div>
           <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="btn-hacker text-xs">
+            <button type="button" onClick={handleClose} className="btn-hacker text-xs">
               {t('addProject.cancel')}
             </button>
             {step === 1 ? (

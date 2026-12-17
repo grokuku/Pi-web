@@ -70,7 +70,7 @@ describe("GitAuthModal — libellés i18n (pass 2b)", () => {
     renderAuth("fr");
 
     expect(screen.getByText("AUTHENTIFICATION GIT REQUISE")).toBeTruthy();
-    expect(screen.getByText("NOM D'UTILISATEUR")).toBeTruthy();
+    expect(screen.getByText("NOM D'UTILISATEUR (OPTIONNEL)")).toBeTruthy();
     expect(screen.getByText("MOT DE PASSE / JETON")).toBeTruthy();
     expect(screen.getByPlaceholderText("votre-nom-github")).toBeTruthy();
     expect(screen.getByText(/Le dépôt distant exige une authentification/)).toBeTruthy();
@@ -78,7 +78,7 @@ describe("GitAuthModal — libellés i18n (pass 2b)", () => {
 
     // Les chaînes anglaises d'origine ne subsistent pas.
     expect(screen.queryByText("GIT AUTHENTICATION REQUIRED")).toBeNull();
-    expect(screen.queryByText("USERNAME")).toBeNull();
+    expect(screen.queryByText(/USERNAME/)).toBeNull();
     expect(screen.queryByText(/The remote repository requires authentication/)).toBeNull();
   });
 
@@ -86,7 +86,7 @@ describe("GitAuthModal — libellés i18n (pass 2b)", () => {
     renderAuth("en");
 
     expect(screen.getByText("GIT AUTHENTICATION REQUIRED")).toBeTruthy();
-    expect(screen.getByText("USERNAME")).toBeTruthy();
+    expect(screen.getByText("USERNAME (OPTIONAL)")).toBeTruthy();
     expect(screen.getByText("PASSWORD / TOKEN")).toBeTruthy();
     expect(screen.getByPlaceholderText("your-github-username")).toBeTruthy();
     expect(screen.getByText(/The remote repository requires authentication/)).toBeTruthy();
@@ -96,10 +96,11 @@ describe("GitAuthModal — libellés i18n (pass 2b)", () => {
 
   it("message d'erreur affiché (setError) traduit", () => {
     renderAuth("fr");
-    // Champ vide + Entrée ⇒ handleSave ⇒ message d'erreur affiché.
+    // Jeton vide + Entrée ⇒ handleSave ⇒ message d'erreur affiché (le nom
+    // d'utilisateur, lui, est FACULTATIF : un jeton d'accès n'en a pas).
     fireEvent.keyDown(screen.getByPlaceholderText("votre-nom-github"), { key: "Enter" });
-    expect(screen.getByText("Le nom d'utilisateur et le jeton sont requis")).toBeTruthy();
-    expect(screen.queryByText("Both username and token are required")).toBeNull();
+    expect(screen.getByText("Le jeton d'accès est requis")).toBeTruthy();
+    expect(screen.queryByText("The access token is required")).toBeNull();
   });
 
   it("avertissement SSH traduit, avec la commande conservée telle quelle", () => {

@@ -4,6 +4,7 @@ import { ModalDialog } from "../common/ModalDialog";
 import { useTranslation } from "../../i18n";
 import type { Project } from "../../types";
 import { looksLikeSshRemote, suggestedHttpsRemote } from "../../utils/git-errors";
+import { hostFromRemoteUrl } from "../../utils/git-host";
 
 interface Props {
   project: Project;
@@ -26,8 +27,12 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
   const [error, setError] = useState(initialError ?? "");
 
   const handleSave = async () => {
-    if (!username.trim() || !token.trim()) {
-      setError(t("git.auth.usernameRequired"));
+    // ⚠️ Seul le JETON est obligatoire : un jeton d'accès personnel n'a pas de
+    // nom d'utilisateur (le serveur applique le défaut de l'hôte : `oauth2`
+    // pour GitLab, `x-access-token` pour GitHub). Exiger le nom d'utilisateur
+    // bloquait l'enregistrement du jeton.
+    if (!token.trim()) {
+      setError(t("git.auth.tokenRequired"));
       return;
     }
     setLoading(true);
@@ -36,7 +41,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
       const res = await fetch(`/api/projects/${project.id}/git/credentials`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: username.trim(), password: token.trim() }),
+        body: JSON.stringify({ username: username.trim() || undefined, password: token.trim() }),
       });
       if (!res.ok) {
         const data = await res.json();
@@ -56,6 +61,17 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
   const provider = project.git?.provider;
   const isGitHub = provider === "github";
   const isGitLab = provider === "gitlab";
+  // Lien d'aide des jetons : l'instance RÉELLE de l'hôte du dépôt (un GitLab
+  // d'entreprise n'a rien à voir avec gitlab.com) — repli sur le service public
+  // quand l'hôte n'est pas lisible.
+  const remoteHost = hostFromRemoteUrl(remote);
+  const gitlabHost = remoteHost && remoteHost.includes("gitlab") ? remoteHost : "gitlab.com";
+  const githubHost = remoteHost && remoteHost.includes("github") ? remoteHost : "github.com";
+  const gitlabTokensUrl =
+    gitlabHost === "gitlab.com"
+      ? "https://gitlab.com/-/user_settings/personal_access_tokens"
+      : `https://${gitlabHost}/-/user_settings/personal_access_tokens`;
+  const githubTokensUrl = `https://${githubHost}/settings/tokens/new?scopes=repo`;
 
   return (
     <ModalDialog id="git-auth" onClose={onClose}>
@@ -85,12 +101,12 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
                 <strong className="text-hacker-accent">{t("git.auth.githubPat")}</strong>{" "}
                 {t("git.auth.githubHint2")}{" "}
                 <a
-                  href="https://github.com/settings/tokens/new?scopes=repo"
+                  href={githubTokensUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-hacker-info underline inline-flex items-center gap-0.5"
                 >
-                  github.com/settings/tokens <HolafIcon name="external-link" size={10} />
+                  {githubHost}/settings/tokens <HolafIcon name="external-link" size={10} />
                 </a>
                 {" "}{t("git.auth.githubHint3")} <em>{t("git.auth.githubScopeRepo")}</em>{" "}
                 {t("git.auth.githubHint4")}
@@ -105,12 +121,15 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
                 <strong className="text-hacker-accent">{t("git.auth.gitlabToken")}</strong>{" "}
                 {t("git.auth.gitlabHint2")}{" "}
                 <a
-                  href="https://gitlab.com/-/user_settings/personal_access_tokens"
+                  href={gitlabTokensUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-hacker-info underline inline-flex items-center gap-0.5"
                 >
-                  gitlab.com/user_settings/personal_access_tokens <HolafIcon name="external-link" size={10} />
+                  {gitlabHost === "gitlab.com"
+                    ? "gitlab.com/user_settings/personal_access_tokens"
+                    : `${gitlabHost}/-/user_settings/personal_access_tokens`}{" "}
+                  <HolafIcon name="external-link" size={10} />
                 </a>
                 {" "}{t("git.auth.gitlabHint3")} <em>{t("git.auth.gitlabScope")}</em>{" "}
                 {t("git.auth.gitlabHint4")}
@@ -165,7 +184,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
           <div>
             <label className="text-hacker-text-dim text-[10px] block mb-1 flex items-center gap-1.5">
               <HolafIcon name="user" size={10} />
-              {t("git.auth.usernameLabel")}
+              {t("git.auth.usernameOptional")}
             </label>
             <input
               type="text"
@@ -176,6 +195,9 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
               autoFocus
               onKeyDown={(e) => { if (e.key === "Enter") handleSave(); }}
             />
+            <div className="text-hacker-text-dim/60 text-[9px] mt-1">
+              {t("git.auth.usernameOptionalHint")}
+            </div>
           </div>
 
           <div>
@@ -208,7 +230,7 @@ export function GitAuthModal({ project, onClose, onConfigured, initialError }: P
           <button
             onClick={handleSave}
             className="btn-hacker text-xs flex items-center gap-1.5"
-            disabled={loading || !username.trim() || !token.trim()}
+            disabled={loading || !token.trim()}
           >
             {loading ? (
               <HolafIcon name="refresh" size={12} className="animate-spin" />

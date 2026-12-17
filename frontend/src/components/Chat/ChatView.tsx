@@ -31,7 +31,7 @@ import { toast } from "../../utils/holaf-toast";
 import { getPreviewMode, openImagePopup } from "../../utils/preview-mode";
 import type { Project } from "../../types";
 import { useChatHistory, convertHistoryToDisplayMessages } from "../../hooks/useChatHistory";
-import { applyPiEvent, appendMessageDedup, findPendingUserMessages, mergeHistoryWithPending, prependHistoryBatch, isSnapshotOlderThanLocalUser, mergeSnapshotWithLocalInFlight } from "../../utils/pi-events";
+import { applyPiEvent, appendMessageDedup, findPendingUserMessages, mergeHistoryWithPending, prependHistoryBatch, isSnapshotOlderThanLocalUser, mergeSnapshotWithLocalInFlight, PENDING_WINDOW_SKEW_MS } from "../../utils/pi-events";
 import { routeSubagentEnvelope, resetSubagentRuns, insertDatedRuns, delegateAnchorTimestamp, useDatedDetachedRuns, useConcurrentWallAnchor, useHasActiveSubAgentRun, SubAgentControlsProvider, type SubagentEnvelope } from "../../stores/subagentRuns";
 import { DatedSubAgentBlock } from "./SubAgentBlock";
 import { DaySeparator } from "./DaySeparator";
@@ -212,6 +212,13 @@ const LocalCacheWriteFailedBanner = memo(function LocalCacheWriteFailedBanner() 
 // suit une RECONNEXION affiche donc un toast discret. Le chargement initial
 // (montage / activation de projet → pi_history_request de activateProject)
 // reste silencieux : un historique complet y est NORMAL.
+// ── (fix trou d'historique) Péremption d'un message local resté `_streaming` ─
+// Un message assistant n'est `_streaming` que le temps de SA génération (le SDK
+// le commite à `message_end`) : une poignée de secondes, quelques minutes au
+// pire pour un très long bloc de texte. Passé ce délai, le `message_end` a été
+// manqué (coupure WS) et le drapeau est orphelin — il ne doit plus figer
+// l'affichage sur un instantané ancien (bug du 2026-12-17 : 07:10 → 18:50).
+const STALE_STREAMING_MS = 300_000;       // 5 min
 const RESYNC_FEEDBACK_WINDOW_MS = 10_000; // pi_history de resync attendu < 1 s après le _ws_reconnect
 const RESYNC_MASSIVE_MIN = 100;           // seuil « massif en soi » : > 100 messages affichables reçus
 const RESYNC_MASSIVE_DELTA = 50;          // seuil « rattrapage » : > 50 de plus que l'affiché actuel
@@ -503,6 +510,8 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // bloquée sur un état périmé et les derniers messages disparaissent).
       if (justClearedRef.current) {
         if (Date.now() - clearedAtRef.current < 10_000) {
+          // (fix silence) Une resync ÉCARTÉE n'est jamais silencieuse.
+          console.warn(`[history] resync ignorée pour ${pid}: pi_history reçu ${Date.now() - clearedAtRef.current} ms après un /new ou /clear (fenêtre de 10 s) — ${msg.messages.length} message(s)`);
           justClearedRef.current = false;
           clearedAtRef.current = 0;
           return;
@@ -549,62 +558,18 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
         serverHistoryMetaRef.current = meta;
       };
 
-      if (streamingMsgs.length > 0) {
-        // Streaming in progress — but check if agent finished during WS gap.
-        // If history has MORE finalized messages than our non-streaming count,
-        // the streaming message is orphaned → apply the finalized history.
-        const nonStreamingCount = existing.length - streamingMsgs.length;
-        const display = convertHistoryToDisplayMessages(msg.messages, pid);
-        if (display.length > nonStreamingCount) {
-          // Agent likely finished while disconnected — apply finalized history.
-          // (fix « récents manquants ») Les messages EN COURS de streaming ne
-          // sont pas dans pi_history (commités à message_end uniquement) : au
-          // lieu de les JETER (l'id en cours était perdu, les deltas suivants
-          // ne trouvaient plus leur message → le tour disparaissait de l'écran
-          // jusqu'à la prochaine resync), on les RÉATTACHE à la fin de
-          // l'historique finalisé et on garde l'assistantId actif.
-          // Attention : si le message_end a été manqué pendant la coupure, le
-          // message est DÉJÀ finalisé dans l'historique (avec un autre id —
-          // l'id d'entrée ≠ l'id live) → dédup par contenu (le streamé est un
-          // préfixe du finalisé) sur les derniers messages.
-          const tail = display.slice(-3);
-          const isAlreadyCommitted = (s: DisplayMessage): boolean => {
-            if (s.role !== "assistant") return false;
-            const probe = (s.content || "").trim();
-            if (!probe) return false; // vide → pas identifiable, on garde
-            return tail.some(d => d.role === "assistant" && (d.content || "").includes(probe));
-          };
-          const stillStreaming = streamingMsgs.filter(m => !isAlreadyCommitted(m));
-          // Préservation des messages user en vol (envoi NON confirmé dans
-          // l'historique reçu, quel que soit son âge — correctif « question
-          // disparue », incident Yuki) : insérés AVANT le streaming en cours
-          // pour garder l'ordre chronologique. windowFrom : l'historique reçu
-          // peut être une fenêtre (lots antérieurs via pi_history_page).
-          const pending = findPendingUserMessages(existing, display, Date.now(), undefined, {
-            windowFrom: typeof msg.from === "number" ? msg.from : 0,
-          });
-          // Fusion idempotente + ordre chronologique (jamais un ancien message
-          // collé en fin de fil) : cf. mergeHistoryWithPending (pi-events).
-          const base = mergeHistoryWithPending(display, pending);
-          const merged = stillStreaming.length > 0 ? [...base, ...stillStreaming] : base;
-          chatHistory.saveMessagesFor(merged, pid);
-          if (pid === projectId) {
-            setMessages(merged);
-            // La vérité backend est affichée : le bandeau cache local tombe.
-            setLocalCacheOnly(false);
-            // Ajustement 2 : feedback si cette resync post-coupure est massive.
-            notifyHistoryResync(existing.length, merged.length);
-            // L'assistant en cours est le dernier message _streaming conservé.
-            const lastStreaming = [...stillStreaming].reverse().find(m => m.role === "assistant");
-            currentAssistantIdRef.current = lastStreaming ? lastStreaming.id : null;
-            chatHistory.setAssistantIdFor(pid, currentAssistantIdRef.current);
-          }
-          applyHistoryWindowMeta(msg);
-        }
-        // Otherwise agent still running — preserve live streaming state.
-        return;
-      }
-
+      // ── (fix trou d'historique) L'historique reçu est TOUJOURS appliqué ──
+      // Avant : dès qu'un message local portait `_streaming`, on n'appliquait le
+      // snapshot QUE s'il était strictement plus long que la liste locale
+      // (`if (display.length > nonStreamingCount)`) et on `return`ait sinon —
+      // une resynchronisation jetée EN SILENCE. Un `_streaming` orphelin
+      // (`message_end` manqué pendant une coupure WS) + une liste locale ≥ à la
+      // fenêtre serveur (HISTORY_PAGE_SIZE = 300) ⇒ plus AUCUNE resync
+      // appliquée ⇒ fil figé sur un instantané ancien, puis trou à l'écran au
+      // message suivant (incident 2026-12-17 : 07:10 → 18:50).
+      // Désormais la partie finalisée est toujours remplacée par la vérité
+      // backend ; seuls les `_streaming` encore LÉGITIMES sont ré-attachés (et
+      // les `_streaming` PÉRIMÉS sont clos, cf. plus bas).
       const display = convertHistoryToDisplayMessages(msg.messages, pid);
       // Préservation des messages user en vol (envoi NON confirmé dans
       // l'historique reçu, quel que soit l'âge — correctif « question
@@ -623,14 +588,85 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       const finalDisplay = isSnapshotOlderThanLocalUser(display, existing)
         ? mergeSnapshotWithLocalInFlight(mergedDisplay, existing)
         : mergedDisplay;
-      chatHistory.saveMessagesFor(finalDisplay, pid);
+
+      // ── (fix « récents manquants ») Messages locaux marqués « en streaming » ──
+      // Les messages EN COURS ne sont pas dans pi_history (le SDK ne commite
+      // qu'à `message_end`) : au lieu de les jeter (l'id en cours était perdu,
+      // les deltas suivants ne trouvaient plus leur message → le tour
+      // disparaissait de l'écran), on les RÉATTACHE à la fin de l'historique
+      // finalisé et on garde l'`assistantId` actif.
+      // ⚠️ Un `_streaming` PÉRIMÉ ne doit plus jamais figer l'affichage :
+      // critère = le snapshot contient un message POSTÉRIEUR au sien (au-delà de
+      // la marge d'horloges client/serveur PENDING_WINDOW_SKEW_MS : la vérité
+      // backend a dépassé ce message, il n'est plus la queue du fil) OU il
+      // « stream » depuis plus de STALE_STREAMING_MS (5 min) — un `message_end`
+      // manqué. Un vrai stream qui vient de démarrer (timestamp ≈ maintenant,
+      // snapshot au plus au même instant) reste donc protégé.
+      let snapshotLatestTs: number | null = null;
+      for (const d of display) {
+        const t = d.timestamp;
+        if (typeof t === "number" && Number.isFinite(t) && (snapshotLatestTs === null || t > snapshotLatestTs)) {
+          snapshotLatestTs = t;
+        }
+      }
+      const nowTs = Date.now();
+      const liveStreaming: DisplayMessage[] = [];
+      const staleFinished: DisplayMessage[] = [];
+      const staleLog: string[] = [];
+      for (const s of streamingMsgs) {
+        const ts = typeof s.timestamp === "number" && Number.isFinite(s.timestamp) ? s.timestamp : null;
+        const exceededBySnapshot =
+          ts !== null && snapshotLatestTs !== null && snapshotLatestTs > ts + PENDING_WINDOW_SKEW_MS;
+        const tooOld = ts !== null && nowTs - ts > STALE_STREAMING_MS;
+        if (!exceededBySnapshot && !tooOld) {
+          liveStreaming.push(s);
+          continue;
+        }
+        // Périmé. Si le `message_end` a été manqué pendant la coupure, le
+        // message est DÉJÀ finalisé dans l'historique (avec un autre id — id
+        // d'entrée ≠ id live) → dédup par contenu (le streamé est un préfixe du
+        // finalisé) sur TOUT le snapshot.
+        const probe = (s.content || "").trim();
+        const alreadyCommitted =
+          probe !== "" && display.some(d => d.role === "assistant" && (d.content || "").includes(probe));
+        if (alreadyCommitted || probe === "") {
+          staleLog.push(`${s.id}(age=${ts === null ? "?" : Math.round((nowTs - ts) / 1000) + "s"},${alreadyCommitted ? "déjà commité" : "vide"})`);
+          continue;
+        }
+        // Contenu non commité : on CLÔT le message (plus de `_streaming`) et on
+        // le replace à sa date — il ne bloque plus la resynchronisation.
+        staleFinished.push({ ...s, _streaming: false });
+      }
+      let finalMerged = finalDisplay;
+      if (staleFinished.length > 0) {
+        // Fusion idempotente + ordre chronologique (cf. mergeHistoryWithPending).
+        finalMerged = mergeHistoryWithPending(finalMerged, staleFinished);
+      }
+      if (liveStreaming.length > 0) finalMerged = [...finalMerged, ...liveStreaming];
+      // (fix silence) Toute décision sur des `_streaming` est TRACÉE — plus
+      // aucune resynchronisation n'est jetée sans log.
+      if (streamingMsgs.length > 0) {
+        console.warn(
+          `[history] resync ${pid}: ${streamingMsgs.length} message(s) _streaming local — ` +
+            `${liveStreaming.length} conservé(s) en cours, ${staleFinished.length} clos (périmé, non commité), ` +
+            `${staleLog.length} écarté(s) [${staleLog.join(", ")}] — snapshot: ${display.length} msg, dernier=${snapshotLatestTs ?? "?"}`,
+        );
+      }
+      chatHistory.saveMessagesFor(finalMerged, pid);
 
       if (pid === projectId) {
-        setMessages(finalDisplay);
+        setMessages(finalMerged);
         // La vérité backend est affichée : le bandeau cache local tombe.
         setLocalCacheOnly(false);
         // Ajustement 2 : feedback si cette resync post-coupure est massive.
-        notifyHistoryResync(existing.length, finalDisplay.length);
+        notifyHistoryResync(existing.length, finalMerged.length);
+        // L'assistant en cours est le dernier message `_streaming` conservé
+        // (null si le stream local était périmé : plus de cible pour les deltas).
+        if (streamingMsgs.length > 0) {
+          const lastStreaming = [...liveStreaming].reverse().find(m => m.role === "assistant");
+          currentAssistantIdRef.current = lastStreaming ? lastStreaming.id : null;
+          chatHistory.setAssistantIdFor(pid, currentAssistantIdRef.current);
+        }
       }
       applyHistoryWindowMeta(msg);
     });

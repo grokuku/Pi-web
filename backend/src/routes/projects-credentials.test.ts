@@ -153,15 +153,15 @@ beforeEach(() => {
 });
 
 describe("POST /:id/git/credentials — validation réelle", () => {
-  it("username/password absents ou non-string → 400 GIT_CREDENTIALS_INVALID, rien n'est écrit", async () => {
+  it("password absent ou non-string → 400 GIT_CREDENTIALS_INVALID, rien n'est écrit", async () => {
+    // ⚠️ `username` n'est PLUS dans cette liste : il est FACULTATIF depuis que
+    // le jeton d'accès personnel est accepté seul (défaut choisi depuis l'hôte).
     const bad = [
       {},
       { username: "u" },
-      { password: "t" },
       { username: { evil: true }, password: "t" },
       { username: "u", password: ["t"] },
       { username: 42, password: 42 },
-      { username: "   ", password: "t" },
       { username: "u", password: "" },
       { username: "u".repeat(513), password: "t" },
       { username: "u", password: "t".repeat(513) },
@@ -175,6 +175,34 @@ describe("POST /:id/git/credentials — validation réelle", () => {
     }
 
     expect(state.setCalls).toHaveLength(0);
+    expect(state.creds.size).toBe(0);
+  });
+
+  it("username ABSENT → 200, défaut de l'hôte appliqué (github → x-access-token)", async () => {
+    const res = await request("POST", "/p1/git/credentials", { password: "token" });
+
+    expect(res.status).toBe(200);
+    expect(state.setCalls).toHaveLength(1);
+    expect(state.setCalls[0].username).toBe("x-access-token");
+    expect(state.creds.get("github.com")!.password).toBe("token");
+  });
+
+  it("username vide (espaces) → 200, défaut de l'hôte appliqué (gitlab → oauth2)", async () => {
+    state.remoteHost = "gitlab.exemple.fr";
+
+    const res = await request("POST", "/p1/git/credentials", { username: "   ", password: "token" });
+
+    expect(res.status).toBe(200);
+    expect(state.setCalls[0].username).toBe("oauth2");
+  });
+
+  it("username absent ET hôte indéterminable → 409 GIT_REMOTE_HOST_UNKNOWN, rien n'est écrit", async () => {
+    state.remoteHost = null;
+
+    const res = await request("POST", "/p1/git/credentials", { password: "token" });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("GIT_REMOTE_HOST_UNKNOWN");
     expect(state.creds.size).toBe(0);
   });
 

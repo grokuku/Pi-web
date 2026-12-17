@@ -15,7 +15,7 @@ import { detectGit, getGitHistory, gitPull, gitPush, gitCheckout, syncGitInfo, g
 // Expurgation des messages git : importée du module PUR `remote-url.js` (et non
 // de `git.js`) pour rester la VRAIE fonction même quand `git.js` est mocké par
 // un test de route.
-import { redactSecretsInMessage } from "../projects/remote-url.js";
+import { redactSecretsInMessage, defaultUsernameForHost } from "../projects/remote-url.js";
 
 /**
  * Longueur maximale d'un identifiant git (username ou token). Un PAT GitHub
@@ -657,7 +657,11 @@ router.post("/:id/git/clone", async (req: Request, res: Response) => {
     if (!project.git?.remote) {
       return res.status(400).json({ error: "No git remote configured for this project" });
     }
-    const branch = project.git.branch || "main";
+    // `branch` n'est transmise que si elle est EXPLICITEMENT renseignée :
+    // forcer « main » faisait échouer le clone des dépôts dont la branche par
+    // défaut est `master`/`develop` (git choisit la branche par défaut du
+    // dépôt quand on ne passe pas `--branch`).
+    const branch = project.git.branch?.trim() || undefined;
     const result = await gitClone(project.cwd, project.git.remote, branch);
     await syncGitInfo(project);
     res.json({ result });
@@ -728,23 +732,42 @@ router.post("/:id/git/credentials", async (req: Request, res: Response) => {
     // Validation RÉELLE : sans elle, `{username: {…}, password: […]}» finissait
     // dans le store chiffré, et la route répondait `{success:true}` quoi qu'il
     // arrive (y compris quand rien n'avait été enregistré).
+    //
+    // ⚠️ `username` est FACULTATIF : un jeton d'accès personnel n'a pas de nom
+    // d'utilisateur (l'authentification HTTPS accepte n'importe quelle valeur
+    // non vide : `oauth2` côté GitLab, `x-access-token` côté GitHub). On
+    // l'exigeait auparavant, ce qui bloquait tout enregistrement de jeton.
     const invalid =
-      typeof username !== "string" ||
       typeof password !== "string" ||
-      !username.trim() ||
       !password ||
-      username.length > MAX_GIT_CREDENTIAL_LENGTH ||
-      password.length > MAX_GIT_CREDENTIAL_LENGTH;
+      password.length > MAX_GIT_CREDENTIAL_LENGTH ||
+      (username !== undefined &&
+        username !== null &&
+        (typeof username !== "string" || username.length > MAX_GIT_CREDENTIAL_LENGTH));
     if (invalid) {
       return res.status(400).json({
-        error: `username and password/token are required (non-empty strings, at most ${MAX_GIT_CREDENTIAL_LENGTH} characters)`,
+        error: `a password/token is required (non-empty string, at most ${MAX_GIT_CREDENTIAL_LENGTH} characters)`,
         code: "GIT_CREDENTIALS_INVALID",
       });
+    }
+    // Nom d'utilisateur : celui saisi, sinon le défaut de l'hôte du remote.
+    let effectiveUsername = typeof username === "string" ? username.trim() : "";
+    if (!effectiveUsername) {
+      const remoteHost = await getRemoteHost(project.cwd);
+      if (!remoteHost) {
+        return res.status(409).json({
+          error:
+            "Cannot determine the remote host: the 'origin' remote is missing, is not an " +
+            "HTTPS/SSH URL, or this directory is not a git repository. Nothing was saved.",
+          code: "GIT_REMOTE_HOST_UNKNOWN",
+        });
+      }
+      effectiveUsername = defaultUsernameForHost(remoteHost);
     }
     // `setGitCredentials` refuse (GitRemoteHostUnknownError) quand l'hôte du
     // remote est indéterminable : les identifiants seraient sinon écrits sous
     // une clé inventée, écrasant le jeton d'un AUTRE dépôt de cet hôte.
-    const host = await setGitCredentials(project.cwd, username, password);
+    const host = await setGitCredentials(project.cwd, effectiveUsername, password as string);
     res.json({ success: true, host });
   } catch (error: any) {
     if (error instanceof GitRemoteHostUnknownError) {

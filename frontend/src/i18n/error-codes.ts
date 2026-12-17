@@ -141,6 +141,13 @@ export const ERROR_CODE_KEYS: Record<string, string> = {
   IMAGES_IMAGE_PATH_ESCAPE: "error.server.images.imagePathEscape",
   IMAGES_IMAGE_WRITE_FAILED: "error.server.images.imageWriteFailed",
 
+  // ── Identifiants git (routes/git-credentials.ts, routes/projects.ts) ──
+  GIT_CREDENTIALS_INVALID: "error.server.gitCredentials.invalid",
+  GIT_CREDENTIALS_INVALID_HOST: "error.server.gitCredentials.invalidHost",
+  GIT_CREDENTIALS_EXISTS: "error.server.gitCredentials.exists",
+  CREDENTIALS_STORE_UNREADABLE: "error.server.gitCredentials.storeUnreadable",
+  GIT_REMOTE_HOST_UNKNOWN: "error.server.gitCredentials.remoteHostUnknown",
+
   // ── Injection d'une image du projet dans le fil (routes/images.ts, lot 5) ──
   IMAGES_INJECT_PATH_INVALID: "error.server.images.injectPathInvalid",
   IMAGES_INJECT_FILE_NOT_FOUND: "error.server.images.injectFileNotFound",

@@ -52,6 +52,24 @@ export function sanitizeRemoteUrl(url: string): string {
  * DERNIER `@` de l'autorité, sinon un mot de passe contenant `@` laisserait un
  * fragment du secret (`//****@ss@host`).
  */
+/**
+ * Nom d'utilisateur par défaut d'un JETON d'accès personnel, choisi depuis
+ * l'HÔTE — jamais demandé à l'utilisateur.
+ *
+ * Pourquoi : un jeton d'accès (PAT) n'a pas de nom d'utilisateur ;
+ * l'authentification HTTPS « Basic » n'exige qu'une valeur NON VIDE (tout
+ * compte non réservé est accepté par GitHub comme par GitLab). Exiger la
+ * saisie d'un nom d'utilisateur bloquait l'utilisateur devant un champ
+ * inutile — et donc l'enregistrement du jeton.
+ *
+ *   github.com / *.github.* → x-access-token
+ *   tout le reste (GitLab, Gitea, …) → oauth2
+ */
+export function defaultUsernameForHost(host: string | null | undefined): string {
+  const h = (host || "").trim().toLowerCase();
+  return h === "github.com" || /(^|\.)github\./.test(h) ? "x-access-token" : "oauth2";
+}
+
 export function redactSecretsInMessage(msg: string): string {
   if (!msg) return msg;
   return msg.replace(/\/\/[^/\s]*@/g, "//****@");

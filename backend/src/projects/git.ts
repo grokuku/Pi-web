@@ -1431,13 +1431,20 @@ export async function gitCheckout(
 export async function gitClone(
   cwd: string,
   remote: string,
-  branch: string = "main"
+  branch?: string
 ): Promise<string> {
   const parentDir = path.dirname(cwd);
   const repoName = path.basename(cwd);
+  // ⚠️ `--branch` n'est passé QUE si une branche est EXPLICITEMENT demandée.
+  // L'ancien défaut `"main"` forçait `git clone --branch main` : un dépôt dont
+  // la branche par défaut est `master`/`develop` échouait (« Remote branch
+  // main not found ») MÊME avec un jeton valide. Sans `--branch`, git prend la
+  // branche par défaut du dépôt distant.
+  const explicitBranch = branch?.trim() || undefined;
+  const branchArgs = explicitBranch ? ["--branch", explicitBranch] : [];
 
   console.log(`[git-clone] cwd=${cwd}, parentDir=${parentDir}, repoName=${repoName}`);
-  console.log(`[git-clone] remote=${remote}, branch=${branch}`);
+  console.log(`[git-clone] remote=${remote}, branch=${explicitBranch ?? "(default branch)"}`);
 
   // ⚠️ Même extraction d'hôte que `getRemoteHost` / `gitWithAuth` : la clé lue
   // ici doit être identique à celle écrite dans le store après la saisie du token.
@@ -1461,7 +1468,7 @@ export async function gitClone(
     console.log(`[git-clone] Auth URL (redacted): ${redactUrl(authUrl)}`);
     try {
       // Git 2.38+ may reject credentials in URLs — explicitly allow it
-      await git.raw(["-c", "transfer.credentialsInUrl=allow", "clone", authUrl, repoName, "--branch", branch]);
+      await git.raw(["-c", "transfer.credentialsInUrl=allow", "clone", authUrl, repoName, ...branchArgs]);
       console.log(`[git-clone] Clone succeeded!`);
       // Sécurité : git clone persiste l'URL fournie (avec token) dans le
       // .git/config du nouveau dépôt. On la remplace immédiatement par l'URL
@@ -1472,7 +1479,7 @@ export async function gitClone(
       } catch (e: any) {
         console.error(`[git-clone] Failed to sanitize cloned remote URL: ${e?.message || e}`);
       }
-      return `Cloned ${remote} (${branch})`;
+      return `Cloned ${remote} (${explicitBranch ?? "default branch"})`;
     } catch (error: any) {
       const msg = error.message || "";
       // Log SERVEUR : le message git peut recopier l'URL d'authentification.
@@ -1485,7 +1492,7 @@ export async function gitClone(
   console.log(`[git-clone] No credentials for ${host ?? "unknown host"}, trying without auth...`);
   try {
     // BUG-37 fix: utiliser git.raw() comme la branche avec auth pour cohérence
-    await git.raw(["clone", remote, repoName, "--branch", branch]);
+    await git.raw(["clone", remote, repoName, ...branchArgs]);
     console.log(`[git-clone] Clone succeeded (no auth)!`);
     // Sécurité : même sans auth, l'URL fournie peut contenir un token collé par
     // l'utilisateur. On nettoie le remote persisté dans le .git/config.
@@ -1495,7 +1502,7 @@ export async function gitClone(
     } catch (e: any) {
       console.error(`[git-clone] Failed to sanitize cloned remote URL: ${e?.message || e}`);
     }
-    return `Cloned ${remote} (${branch})`;
+    return `Cloned ${remote} (${explicitBranch ?? "default branch"})`;
   } catch (error: any) {
     const msg = error.message || "";
     console.error(`[git-clone] Clone WITHOUT auth FAILED: ${redactSecretsInMessage(msg)}`);
