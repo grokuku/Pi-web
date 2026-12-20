@@ -9,6 +9,7 @@
  * → argv bwrap attendu ; réglage relu à chaud ; bwrap disparu → REFUS explicite
  * (jamais de repli silencieux).
  */
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +24,9 @@ const { CONFIG_FILE } = vi.hoisted(() => {
 import {
   ISOLATION_BWRAP_ENV,
   ISOLATION_TMP_ROOT,
+  buildBwrapArgv,
+  buildIsolationTarget,
+  ensureProjectTmpDir,
   projectTmpDir,
   resolveBwrap,
   saveIsolationSettings,
@@ -120,7 +124,10 @@ describe("outil bash — réglage actif", () => {
     expect(argv[0]).toBe("--ro-bind");
     expect(argv).toContain("--tmpfs");
     expect(argv).toContain("/projects");
-    expect(argv).toContain("/root");
+    // Le home de l'hôte est masqué : son chemin vient de `os.homedir()`
+    // (/root dans le conteneur, /home/runner en CI) — jamais un littéral.
+    const home = os.homedir();
+    expect(argv.some((a, i) => a === home && argv[i - 1] === "--tmpfs")).toBe(true);
     expect(argv).toContain("/app/.data");
     // bind lecture+écriture du projet, au même chemin
     const bindIdx = argv.findIndex((a, i) => a === projectCwd && argv[i - 1] === "--bind");
@@ -175,8 +182,33 @@ const realBwrap = (() => {
   return found;
 })();
 
+/**
+ * Le bac à sable FONCTIONNE-t-il sur cette machine ? `bwrap` peut être présent
+ * dans le PATH sans pouvoir créer son bac à sable (user namespaces interdits,
+ * montage refusé : c'est le cas du runner GitHub Actions). On le VÉRIFIE en
+ * lançant un vrai `bwrap` avec l'argv du test et la commande `true` : si ça
+ * échoue, le test d'intégration est SAUTÉ (avec la raison) au lieu d'échouer.
+ */
+const sandbox = (() => {
+  if (!realBwrap) return { ok: false, reason: "bwrap not found in PATH" };
+  try {
+    const target = buildIsolationTarget(PROJECT_ID, projectCwd);
+    ensureProjectTmpDir(target.projectId);
+    const argv = buildBwrapArgv(target, { bwrapPath: realBwrap, command: "true" });
+    const probe = spawnSync(argv[0], argv.slice(1), { encoding: "utf-8", timeout: 20_000 });
+    if (probe.status === 0) return { ok: true, reason: "" };
+    const detail = (probe.stderr || probe.error?.message || "").trim().split("\n")[0];
+    return { ok: false, reason: detail || `bwrap exited with status ${probe.status}` };
+  } catch (e: any) {
+    return { ok: false, reason: e?.message || String(e) };
+  }
+})();
+
 describe.skipIf(!realBwrap)("intégration bwrap réel", () => {
-  it("/projects est masqué : le projet n'est visible que par son bind", async () => {
+  it("/projects est masqué : le projet n'est visible que par son bind", async (ctx) => {
+    if (!sandbox.ok) {
+      ctx.skip(`sandbox unavailable in this environment (real bwrap): ${sandbox.reason}`);
+    }
     process.env[ISOLATION_BWRAP_ENV] = realBwrap as string;
     saveIsolationSettings({ enabled: true });
     const ops = createIsolationBashOperations(projectCwd, PROJECT_ID);
