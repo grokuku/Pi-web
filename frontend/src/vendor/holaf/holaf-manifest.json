@@ -1,9 +1,9 @@
 {
   "viewport": "0.1.3",
   "toast": "0.8.0",
-  "icons": "0.1.7",
+  "icons": "0.1.9",
   "tokens": "0.6.0",
-  "charts": "0.5.0",
+  "charts": "0.6.0",
   "toolchip": "0.2.0",
   "imagegen": "0.1.0",
   "lightbox": "0.2.0"

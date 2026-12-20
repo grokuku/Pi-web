@@ -1,10 +1,15 @@
-// Déclarations TypeScript pour la brique HolafCharts (holaf-lib v0.5.0).
+// Déclarations TypeScript pour la brique HolafCharts (holaf-lib v0.6.0).
 // Copie pinnée dans vendor/holaf — le fichier .js est du JS pur (sans types),
 // on déclare ici l'API publique pour que tsc passe sans `any` implicite.
-// API calquée sur js/holaf-charts.js (version 0.5.0) : les CINQ constructeurs
-// (barsStacked / stackedArea / lines / hbars / pie), leurs options communes,
-// le handle { el, svg, update, destroy } et l'exposition globale window.
+// API calquée sur js/holaf-charts.js (version 0.6.0) : les SIX constructeurs
+// (barsStacked / barsGrouped / stackedArea / lines / hbars / pie), leurs options
+// communes, le handle { el, svg, update, destroy } et l'exposition globale window.
 //
+// 0.6.0 : NOUVEAU constructeur `barsGrouped` (type interne "grouped") + option
+// `yCap` (échelle plafonnée → barre tronquée `.holaf-chart__bar--clipped` avec sa
+// valeur réelle « … ↑ » et entrée de légende « échelle plafonnée ») ; sur `lines`
+// à axe double (`axes.right`), les libellés des deux axes Y prennent la couleur
+// de leur série. Aucun type existant ne change de rendu.
 // 0.5.0 : `legend.position` accepte "left" | "right" (colonne hors du <svg>,
 // conteneur flex horizontal) et `lines` accepte `area`, `points`, `smooth`.
 //
@@ -104,6 +109,14 @@ export interface HolafChartOptions {
    * 0…1 (0 ⇒ segments droits). ABSENT ⇒ segments droits (tracé 0.4.0).
    */
   smooth?: boolean | number;
+  /**
+   * `barsGrouped` (0.6.0) : plafond de l'échelle Y (nombre fini > 0) — l'axe
+   * s'arrête exactement à cette valeur (graduations = yCap / `ticks`) et une
+   * valeur qui la dépasse est dessinée en barre TRONQUÉE avec sa valeur réelle
+   * écrite au-dessus (`format(v) + " ↑"`). Absent ⇒ échelle ronde habituelle,
+   * aucune troncature.
+   */
+  yCap?: number;
   /** Sur-titres d'axes (`lines` uniquement ; `right` active un 2ᵉ axe). */
   axes?: HolafChartAxes;
   /** Couleur par barre / part (`hbars`, `pie`) : ton ou couleur CSS brute. */
@@ -150,7 +163,7 @@ export interface HolafChartScale {
 }
 
 /**
- * Handle commun aux cinq constructeurs.
+ * Handle commun aux SIX constructeurs.
  * Le `<svg>` n'est JAMAIS recréé par `update()` (aucun clignotement).
  */
 export interface HolafChartHandle {
@@ -164,7 +177,7 @@ export interface HolafChartHandle {
   update(next?: HolafChartOptions): HolafChartHandle;
   /** Retire le `<svg>`, libère le `<style>` partagé. Idempotent. */
   destroy(): void;
-  /** Numéro de version de la brique (`"0.5.0"`). */
+  /** Numéro de version de la brique (`"0.6.0"`). */
   version: string;
   /** `true` si au moins une valeur a été ramenée à 0 ou était non finie. */
   invalid: boolean;
@@ -190,7 +203,7 @@ export interface HolafChartHandle {
   xLabels?: string[];
 }
 
-export type HolafChartType = "bars" | "area" | "lines" | "hbars" | "pie";
+export type HolafChartType = "bars" | "grouped" | "area" | "lines" | "hbars" | "pie";
 
 export interface HolafChartsConfigureOptions {
   /** `false` : désactive globalement l'injection du `<style>` partagé. */
@@ -200,13 +213,19 @@ export interface HolafChartsConfigureOptions {
 }
 
 export interface HolafChartsApi {
-  /** Numéro de version de la brique (`"0.5.0"`). */
+  /** Numéro de version de la brique (`"0.6.0"`). */
   readonly version: string;
   /** Barres empilées. */
   barsStacked(el: HTMLElement, options?: HolafChartOptions): HolafChartHandle;
+  /**
+   * Barres GROUPÉES (0.6.0) : plusieurs séries côte à côte dans la bande de
+   * chaque catégorie (`series[0]` à gauche). `null` = trou (aucune barre).
+   * `yCap` plafonne l'échelle (barre tronquée + valeur réelle au-dessus).
+   */
+  barsGrouped(el: HTMLElement, options?: HolafChartOptions): HolafChartHandle;
   /** Aires empilées (1 à 2 séries). */
   stackedArea(el: HTMLElement, options?: HolafChartOptions): HolafChartHandle;
-  /** Courbes (`axes.right` active un second axe pour `series[1]`). */
+  /** Courbes (`axes.right` active un 2ᵉ axe pour `series[1]`, libellés colorés par série). */
   lines(el: HTMLElement, options?: HolafChartOptions): HolafChartHandle;
   /** Barres horizontales. */
   hbars(el: HTMLElement, options?: HolafChartOptions): HolafChartHandle;

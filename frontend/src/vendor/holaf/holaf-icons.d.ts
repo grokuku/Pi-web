@@ -1,8 +1,10 @@
-// Déclarations TypeScript pour la brique HolafIcons (holaf-lib v0.1.7).
+// Déclarations TypeScript pour la brique HolafIcons (holaf-lib v0.1.9).
 // Copie pinnée dans vendor/holaf — le fichier .js est du JS pur (sans types),
 // on déclare ici l'API publique pour que tsc --noEmit passe sans `any` implicite.
-// API calquée sur js/holaf-icons.js (version 0.1.7) : list/get/render —
-// API STRICTEMENT inchangée entre 0.1.6 et 0.1.7 (ajout de 21 icônes Lucide).
+// API calquée sur js/holaf-icons.js (version 0.1.9) : list/get/render —
+// API STRICTEMENT inchangée de 0.1.6 à 0.1.9 (0.1.8 : + 17 icônes Lucide ;
+// 0.1.9 : les attributs variables du SVG sont échappés — `render(name, {class})`
+// ne peut plus produire de handler exécutable).
 // Style : tracés 24×24, `stroke="currentColor"`, `stroke-width="2"`, `fill="none"`.
 
 /** Options de `render()` : taille (width/height) et classe CSS du `<svg>`. */
@@ -16,7 +18,7 @@ export interface HolafIconsRenderOptions {
 }
 
 export interface HolafIconsApi {
-  /** Version de la brique (ex. "0.1.7"). */
+  /** Version de la brique (ex. "0.1.9"). */
   version: string;
   /** Noms de toutes les icônes disponibles (ordre de définition). */
   list(): string[];

@@ -13,8 +13,8 @@
     },
     "icons": {
       "file": "holaf-icons.js",
-      "version": "0.1.7",
-      "sha256": "3fc7c3c504d1ec1cd59bf7111cb99d6282cf01d20f1d8bce430a247921373af8"
+      "version": "0.1.9",
+      "sha256": "b6c8ec45c8221f71446a03007360470ed9c44078bb02d338468b21441770d41c"
     },
     "tokens": {
       "file": "holaf-tokens.js",
@@ -23,8 +23,8 @@
     },
     "charts": {
       "file": "holaf-charts.js",
-      "version": "0.5.0",
-      "sha256": "dd9c8bc3765b944160a13d7194e03b7c8974f93055350eb28a672b8ef3d954c1"
+      "version": "0.6.0",
+      "sha256": "b92602c64dfa2fae70e2934070971dcb3c935935b3ee6bd2f0c2467c9e2cc306"
     },
     "toolchip": {
       "file": "holaf-chat-toolchip.js",
