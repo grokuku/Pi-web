@@ -47,6 +47,12 @@ import {
 // (GIT_SAFETY_RULES n'est plus référencé ici : il est composé dans les prompts de
 // rôle par backend/src/pi/harness-prompts.ts, seule source des textes envoyés.)
 import { guardBashToolCall, type ToolCallLike } from "../../backend/src/pi/bash-guard.js";
+// ── Isolation disque (barrière B) : garde-fou des outils FICHIERS dans la
+// tempSession des sous-agents. Sans lui, un sous-agent lisait n'importe quel
+// chemin (`read /projects/AutreProjet/…`) — la barrière A (bash bwrap) ne
+// couvre pas les outils fichiers du SDK. Module backend SANS dépendance
+// applicative (utils/isolation.ts = fs/os/path), résolu par jiti.
+import { guardFsToolCall, type FsToolCallLike } from "../../backend/src/pi/fs-guard.js";
 
 // ── LOT 1 (orchestrateur interactif) : REGISTRE des runs en cours ───────────
 // Chaque délégation enregistre un handle (cancel/steer) et le désenregistre
@@ -1519,11 +1525,19 @@ export default function (pi: ExtensionAPI) {
           // jamais (erreur → laisser passer + tracer).
           pi.on("tool_call", (event: any) => {
             try {
-              return guardBashToolCall(event as ToolCallLike, {
+              const decision = guardBashToolCall(event as ToolCallLike, {
+                log: (message) => console.warn(`[harness-orchestrator] ${message}`),
+              });
+              if (decision) return decision;
+              // Barrière B (isolation disque, réglage relu à chaque appel) :
+              // périmètre du projet courant (groupe de confiance si lié).
+              return guardFsToolCall(event as FsToolCallLike, {
+                cwd,
+                projectId: subagentProjectId,
                 log: (message) => console.warn(`[harness-orchestrator] ${message}`),
               });
             } catch (e: any) {
-              console.warn(`[harness-orchestrator] bash-guard hook failed (call allowed): ${e?.message || e}`);
+              console.warn(`[harness-orchestrator] tool_call guard hook failed (call allowed): ${e?.message || e}`);
               return undefined;
             }
           });
@@ -1600,6 +1614,25 @@ export default function (pi: ExtensionAPI) {
         } catch (e: any) {
           console.warn(
             `[harness-orchestrator] Tools Preview indisponibles dans la tempSession : ${e?.message || e}`,
+          );
+        }
+
+        // ── BARRIÈRE A : outil `bash` CONFINÉ (isolation disque) dans la tempSession ──
+        // Même piège que Libry/Preview : l'outil `bash` de Pi-Web est un
+        // customTool de la session PRINCIPALE (backend/src/pi/isolation-bash-tool.ts).
+        // Sans injection ici, le sous-agent garde le `bash` INTÉGRÉ du SDK (aucun
+        // bac à sable) → trou dans l'isolation. Le tool homonyme écrase la
+        // définition intégrée dans le registre de la tempSession. Dégradation :
+        // tool absent (loggé), jamais un démarrage empêché.
+        try {
+          const { createIsolationBashTool } = await import(
+            "../../backend/src/pi/isolation-bash-tool.js"
+          );
+          tempCustomTools = [...tempCustomTools, createIsolationBashTool(cwd, subagentProjectId)];
+          console.log("[harness-orchestrator] Tool bash confiné injecté dans la tempSession");
+        } catch (e: any) {
+          console.warn(
+            `[harness-orchestrator] Tool bash confiné indisponible dans la tempSession : ${e?.message || e}`,
           );
         }
 

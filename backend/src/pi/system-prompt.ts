@@ -23,6 +23,8 @@ import type { AgentMode } from "./model-library.js";
 // rôle de l'extension harness-orchestrator) + hook `tool_call` qui BLOQUE les
 // écritures git avant exécution (cf. bash-guard.ts).
 import { GIT_SAFETY_RULES, guardBashToolCall, type ToolCallLike } from "./bash-guard.js";
+// Barrière B (isolation disque) : garde-fou des outils fichiers du SDK.
+import { guardFsToolCall, type FsToolCallLike } from "./fs-guard.js";
 
 // ── Marqueurs (identiques à l'ancien mécanisme `_baseSystemPrompt`) ──
 const MODE_IDENTITY_MARKER = "<!-- PI_IDENTITY -->";
@@ -169,6 +171,11 @@ export interface PiWebPromptContext {
   memoryContext: string;
   /** Mode courant, relu à chaque run (l'état de session peut changer). */
   getMode: () => AgentMode;
+  /**
+   * Cible d'isolation disque du projet courant (barrière B : chemins autorisés
+   * des outils fichiers). Absent ⇒ aucun garde-fou de chemin n'est branché.
+   */
+  isolationTarget?: { projectId: string; cwd: string };
 }
 
 /**
@@ -252,11 +259,23 @@ export function createPromptExtension(
     // sur un verdict explicite et ne plante jamais (erreur → laisser passer + tracer).
     pi.on("tool_call", (event) => {
       try {
-        return guardBashToolCall(event as unknown as ToolCallLike, {
+        const decision = guardBashToolCall(event as unknown as ToolCallLike, {
           log: (message) => console.warn(`[system-prompt] ${message}`),
         });
+        if (decision) return decision;
+        // Barrière B (isolation disque, réglage relu à chaque appel) : refuse les
+        // outils fichiers visant un chemin hors du périmètre du projet.
+        const target = context.isolationTarget;
+        if (target) {
+          return guardFsToolCall(event as unknown as FsToolCallLike, {
+            cwd: target.cwd,
+            projectId: target.projectId,
+            log: (message) => console.warn(`[system-prompt] ${message}`),
+          });
+        }
+        return undefined;
       } catch (e: any) {
-        console.warn(`[system-prompt] bash-guard hook failed (call allowed): ${e?.message || e}`);
+        console.warn(`[system-prompt] tool_call guard hook failed (call allowed): ${e?.message || e}`);
         return undefined;
       }
     });

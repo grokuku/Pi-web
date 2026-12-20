@@ -132,9 +132,33 @@ describe("tools Libry exposés aux 4 rôles du harness", () => {
 
   it("la session PRINCIPALE garde son injection customTools inchangée", () => {
     expect(SESSION_SOURCE).toContain("...librarianTools");
-    expect(SESSION_SOURCE).toContain(
-      "customTools: [...createDesignTools(projectId), ...librarianTools, ...memoryTools, createCommitDraftTool(projectId), ...previewTools]",
-    );
+    // Le tableau `customTools` est désormais écrit sur PLUSIEURS lignes (ajout du
+    // tool `bash` confiné) : on isole le bloc et on NORMALISE les espaces, au lieu
+    // de comparer une chaîne mono-ligne — sinon toute mise en forme casse le test.
+    const start = SESSION_SOURCE.indexOf("customTools: [");
+    expect(start, "bloc customTools introuvable dans session.ts").toBeGreaterThan(-1);
+    const end = SESSION_SOURCE.indexOf("]", start);
+    const block = SESSION_SOURCE.slice(start, end + 1).replace(/\s+/g, " ");
+    // Tous les outils attendus doivent être présents dans le tableau.
+    for (const expected of [
+      "...createDesignTools(projectId)",
+      "...librarianTools",
+      "...memoryTools",
+      "createCommitDraftTool(projectId)",
+      "...previewTools",
+      "createIsolationBashTool(cwd, projectId)",
+    ]) {
+      expect(block, expected).toContain(expected);
+    }
+    // L'ordre historique des 5 premiers outils est conservé (design en tête).
+    const positions = [
+      "...createDesignTools(projectId)",
+      "...librarianTools",
+      "...memoryTools",
+      "createCommitDraftTool(projectId)",
+      "...previewTools",
+    ].map((tool) => block.indexOf(tool));
+    expect(positions).toEqual(positions.slice().sort((a, b) => a - b));
   });
 });
 

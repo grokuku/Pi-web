@@ -68,6 +68,8 @@ export const ERROR_CODE_KEYS: Record<string, string> = {
   SETTINGS_DOCKERHUB_LOGIN_FAILED: "error.server.settings.dockerhubLoginFailed",
   SETTINGS_ORIGINS_INVALID: "error.server.settings.originsInvalid",
   SETTINGS_ORIGINS_TOO_MANY: "error.server.settings.originsTooMany",
+  SETTINGS_ISOLATION_INVALID: "error.server.settings.isolationInvalid",
+  SETTINGS_ISOLATION_UNAVAILABLE: "error.server.settings.isolationUnavailable",
   SETTINGS_PROVIDER_MODEL_REQUIRED: "error.server.settings.providerModelRequired",
   SETTINGS_PROJECT_ID_REQUIRED: "error.server.settings.projectIdRequired",
   SETTINGS_THINKING_LEVEL_REQUIRED: "error.server.settings.thinkingLevelRequired",

@@ -35,6 +35,10 @@ import { appendDraft } from "./commit-draft.js";
 import { librarianTools } from "./librarian-tools.js";
 import { memoryTools } from "./memory-tools.js";
 import { previewTools } from "./preview-tools.js";
+// BARRIÈRE A de l'isolation disque : outil `bash` de Pi-Web (homonyme de
+// l'outil intégré du SDK, donc prioritaire) dont l'exécution passe par `bwrap`
+// quand le réglage .data/isolation.json est actif (relu à chaque appel).
+import { createIsolationBashTool } from "./isolation-bash-tool.js";
 import { filterImagesForModel } from "./image-budget.js";
 // LOT 2 : correspondance clientMsgId (navigateur) → entrée de session, pour une
 // confirmation EXACTE des messages utilisateur dans pi_history.
@@ -655,6 +659,8 @@ async function createPiSessionInternal(
     projectContext: "",
     memoryContext: "",
     getMode: () => sessionsByProject.get(projectId)?.activeMode || "code",
+    // Barrière B (isolation disque) : périmètre des outils fichiers.
+    isolationTarget: { projectId, cwd },
   };
 
   // Contexte projet (<!-- PI_PROJECT_CONTEXT -->)
@@ -719,7 +725,15 @@ When editing, respect each sub-project's folder. Each sub-project has its OWN gi
       settingsManager,
       resourceLoader,
       modelRuntime: sharedModelRuntime!,
-      customTools: [...createDesignTools(projectId), ...librarianTools, ...memoryTools, createCommitDraftTool(projectId), ...previewTools],
+      customTools: [
+        ...createDesignTools(projectId),
+        ...librarianTools,
+        ...memoryTools,
+        createCommitDraftTool(projectId),
+        ...previewTools,
+        // Barrière A : `bash` confiné (bwrap) — même nom que l'outil intégré.
+        createIsolationBashTool(cwd, projectId),
+      ],
     });
 
     // ── Bind des extensions (émet `session_start`) ──

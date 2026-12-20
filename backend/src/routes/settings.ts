@@ -24,6 +24,11 @@ import {
 } from "../utils/origins.js";
 import { logger } from "../utils/logger.js";
 import {
+  getIsolationStatus,
+  saveIsolationSettings,
+  type IsolationStatus,
+} from "../utils/isolation.js";
+import {
   isValidVersion,
   isMajorOrMinorBump,
   evaluateUpdateTarget,
@@ -522,6 +527,47 @@ router.put("/allowed-origins", (req: Request, res: Response) => {
 
     saveUiAllowedOrigins(validated);
     res.json(serializeAllowedOrigins());
+  } catch (e: any) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// ── Isolation disque du LLM (bac à sable bubblewrap) ──
+// Réglage persistant dans .data/isolation.json (défaut DÉSACTIVÉ). `available`
+// indique si `bwrap` est utilisable ; `PUT { enabled: true }` est REFUSÉ quand
+// `bwrap` est absent — on n'enregistre jamais un réglage « actif » qui ne le
+// serait pas (le tool bash refuserait alors chaque commande).
+function serializeIsolation(status: IsolationStatus = getIsolationStatus()) {
+  return { enabled: status.enabled, available: status.available, reason: status.reason };
+}
+
+router.get("/isolation", (_req: Request, res: Response) => {
+  try {
+    res.json(serializeIsolation());
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.put("/isolation", (req: Request, res: Response) => {
+  try {
+    const { enabled } = req.body ?? {};
+    if (typeof enabled !== "boolean") {
+      return res.status(400).json({
+        error: "invalid_isolation_setting",
+        code: "SETTINGS_ISOLATION_INVALID",
+      });
+    }
+    const status = getIsolationStatus();
+    if (enabled && !status.available) {
+      return res.status(400).json({
+        error: "isolation_unavailable",
+        code: "SETTINGS_ISOLATION_UNAVAILABLE",
+        details: status.reason,
+      });
+    }
+    saveIsolationSettings({ enabled });
+    res.json(serializeIsolation());
   } catch (e: any) {
     res.status(400).json({ error: e.message });
   }

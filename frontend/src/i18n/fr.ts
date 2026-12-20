@@ -283,6 +283,9 @@ export const fr = {
         dockerhubLoginFailed: "Échec de la connexion à Docker Hub.",
         originsInvalid: "Liste d'origines invalide.",
         originsTooMany: "Trop d'origines (64 maximum).",
+        isolationInvalid: "Réglage d'isolation invalide.",
+        isolationUnavailable:
+          "Impossible d'activer l'isolation : le bac à sable (bubblewrap) n'est pas disponible sur ce serveur.",
         providerModelRequired: "provider et modelId sont requis.",
         projectIdRequired: "projectId est requis.",
         thinkingLevelRequired: "level est requis.",
@@ -795,6 +798,18 @@ export const fr = {
         sourceEnvUi: "Environnement + configuration UI (union)",
         sourceDefault: "Aucune configuration — toutes les origines sont autorisées (*)",
         wildcardHint: "\"*\" autorise toutes les origines (déconseillé sans reverse proxy).",
+      },
+      isolation: {
+        title: "ISOLATION DISQUE DU LLM",
+        description: "Empêche l'agent d'un projet d'aller lire ou modifier les fichiers des AUTRES projets installés sur la même machine.",
+        label: "Isoler les accès disque (un projet ne voit que son dossier)",
+        help: "Ce que ça fait : le terminal de l'agent et ses outils de lecture/écriture de fichiers ne voient que le dossier du projet (et ses sous-projets liés). Ce que ça ne fait pas : le terminal manuel de Pi-Web reste hors isolation, et l'accès au réseau reste ouvert.",
+        loading: "Chargement…",
+        loadError: "Échec du chargement de l'état de l'isolation",
+        saveError: "Échec de l'enregistrement de l'isolation",
+        availableHint: "Isolation disponible : l'activation prend effet immédiatement, sans redémarrage.",
+        unavailable: "Indisponible : le bac à sable « bubblewrap » n'est pas installé dans l'image — l'isolation ne peut pas être activée pour le moment.",
+        reason: "Détail technique",
       },
     },
     dockerhub: {

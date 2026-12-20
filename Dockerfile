@@ -111,8 +111,11 @@ FROM ${BASE_IMAGE} AS runtime
 # `curl` meurt en 77 (CURLE_SSL_CACERT_BADFILE) sur le PREMIER téléchargement
 # TLS de l'étage (tarball Go, puis archive CBM) : ce bloc doit donc précéder
 # ces deux RUN. Versions non épinglées : la base est déjà figée par BASE_IMAGE.
+# bubblewrap : bac à sable de l'isolation disque du LLM (outil `bash` confiné +
+# garde-fou des outils fichiers — cf. backend/src/utils/isolation.ts).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    bubblewrap \
     git curl openssh-client \
     nano mc procps \
     build-essential python3 \
