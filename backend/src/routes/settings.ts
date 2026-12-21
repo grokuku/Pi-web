@@ -215,10 +215,16 @@ router.post("/update", (req: Request, res: Response) => {
   }
 });
 
-// GET session info (optionally for a specific project)
+// GET session info (projectId OBLIGATOIRE — plus de repli « première session »)
 router.get("/session", (req: Request, res: Response) => {
   try {
-    const projectId = req.query.projectId as string | undefined;
+    const projectId = typeof req.query.projectId === "string" ? req.query.projectId : "";
+    if (!projectId) {
+      return res.status(400).json({
+        error: "projectId is required",
+        code: "SETTINGS_PROJECT_ID_REQUIRED",
+      });
+    }
     const info = getSessionInfo(projectId);
     res.json(info);
   } catch (error: any) {
@@ -272,9 +278,16 @@ router.post("/thinking", async (req: Request, res: Response) => {
 });
 
 // GET current thinking level
+// Sans projectId, on ne lit l'état d'AUCUN autre projet : le niveau par défaut
+// est renvoyé explicitement (l'ancien repli « première session du registre »
+// affichait le niveau d'un projet arbitraire).
 router.get("/thinking", (req: Request, res: Response) => {
   try {
-    const projectId = req.query.projectId as string | undefined;
+    const projectId = typeof req.query.projectId === "string" ? req.query.projectId : "";
+    if (!projectId) {
+      res.json({ level: "medium" });
+      return;
+    }
     const info = getSessionInfo(projectId);
     res.json({ level: info?.thinkingLevel || "medium" });
   } catch {

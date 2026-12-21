@@ -425,24 +425,51 @@ registerSubagentEmitter((event, projectId) =>
 // en priorité via globalThis (cf. resolveProjectId de l'extension).
 const RESOLVE_PROJECT_ID_KEY = "__piWebResolveProjectIdByCwd__";
 
+/**
+ * Choisit le projectId d'un cwd à partir de ses CANDIDATS (ids de projets).
+ *
+ * Règle : la résolution doit être UNIVOQUE. Deux projets peuvent partager le
+ * même `cwd` (workspace lié, copie, projet recréé) : prendre « le premier »
+ * attribuait alors silencieusement les events d'un projet à un AUTRE — le
+ * même genre de repli silencieux que le « nom de dossier ». Ici :
+ *  - 0 candidat  → null (inconnu) ;
+ *  - 1 candidat  → cet id ;
+ *  - ≥2 candidats → null + ERREUR EXPLICITE (aucun choix arbitraire).
+ * PURE (aucun I/O) : c'est la règle, pas la collecte, qui est ainsi testable.
+ */
+export function pickUniqueProjectId(candidates: string[], cwd: string): string | null {
+  const unique = [...new Set(candidates.filter((c) => typeof c === "string" && c !== ""))];
+  if (unique.length === 0) return null;
+  if (unique.length > 1) {
+    console.error(
+      `[projectId] cwd ambigu « ${cwd} » : ${unique.length} projets (${unique.join(", ")}) — ` +
+        "projectId NON résolu (aucun projet choisi arbitrairement)",
+    );
+    return null;
+  }
+  return unique[0];
+}
+
 export function resolveProjectIdByCwd(cwd: string): string | null {
   if (!cwd) return null;
   let target = cwd;
   try { target = path.resolve(cwd); } catch {}
+  const normalize = (p: string): string => {
+    try { return path.resolve(p); } catch { return p; }
+  };
+  // 1. Sessions EN MÉMOIRE (source de vérité).
+  const inMemory: string[] = [];
   for (const [pid, state] of sessionsByProject) {
     if (!state.cwd) continue;
-    let sc = state.cwd;
-    try { sc = path.resolve(state.cwd); } catch {}
-    if (sc === target) return pid;
+    if (normalize(state.cwd) === target) inMemory.push(pid);
   }
-  // Repli : projet déclaré dont la session n'est pas (encore) en mémoire.
+  if (inMemory.length > 0) return pickUniqueProjectId(inMemory, target);
+  // 2. Projets DÉCLARÉS dont la session n'est pas (encore) en mémoire.
   try {
-    const p = getAllProjects().find((proj) => {
-      let pc = proj.cwd;
-      try { pc = path.resolve(proj.cwd); } catch {}
-      return pc === target;
-    });
-    return p?.id ?? null;
+    const declared = getAllProjects()
+      .filter((proj) => !!proj.cwd && normalize(proj.cwd) === target)
+      .map((proj) => proj.id);
+    return pickUniqueProjectId(declared, target);
   } catch {
     return null;
   }
@@ -1075,16 +1102,6 @@ export function isSessionStreaming(projectId: string): boolean {
   return state.session?.isStreaming ?? state.isStreaming;
 }
 
-/**
- * Get the current session for backward compatibility (returns first active session).
- * Prefer getSession(projectId) for multi-project support.
- */
-export function getCurrentSession(): PiSessionState | undefined {
-  for (const [, state] of sessionsByProject) {
-    if (state.session) return state;
-  }
-  return undefined;
-}
 
 /**
  * Assemble les signaux de routage disponibles côté backend au moment d'un
@@ -2437,10 +2454,16 @@ export async function injectSubagentResult(
   }
 }
 
-export function getSessionInfo(projectId?: string) {
-  const state = projectId
-    ? sessionsByProject.get(projectId)
-    : getCurrentSession();
+/**
+ * État exposé à l'UI pour UN projet. `projectId` est OBLIGATOIRE : l'ancien
+ * repli « première session du registre » (getCurrentSession, supprimé) rendait
+ * l'état d'un projet quelconque à qui n'en désignait aucun — canal de confusion
+ * entre projets. Sans projectId valide : `null` (refus explicite), jamais
+ * l'état d'un autre projet.
+ */
+export function getSessionInfo(projectId: string) {
+  if (typeof projectId !== "string" || projectId === "") return null;
+  const state = sessionsByProject.get(projectId);
 
   if (!state?.session) return null;
 

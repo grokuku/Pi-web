@@ -18,10 +18,25 @@ import {
   type MemoryScope,
 } from "./memory-service.js";
 
-/** Résout le scope mémoire depuis le paramètre du tool + le cwd du contexte. */
-function resolveScope(kind: "project" | "global", ctx: any): MemoryScope {
-  return kind === "project" ? { kind: "project", cwd: String(ctx?.cwd || process.cwd()) } : { kind: "global" };
+/** Résout le scope d'ÉCRITURE depuis le cwd du contexte.
+ *
+ * L'agent n'écrit QUE dans la mémoire du projet courant : la mémoire GLOBALE
+ * (`~/.unipi/memory/_global_`, préférences utilisateur partagées par TOUS les
+ * projets) est en LECTURE SEULE pour lui. Elle se gère dans l'interface Pi-Web
+ * (PUT /api/memory/global). Raison : c'était un canal de fuite inter-projets
+ * (un agent pouvait y écrire du contenu d'un autre projet, relu partout).
+ */
+function writeScope(ctx: any): MemoryScope {
+  return { kind: "project", cwd: String(ctx?.cwd || process.cwd()) };
 }
+
+/** Message unique de refus d'une écriture en mémoire globale. */
+const GLOBAL_WRITE_REFUSED_TEXT =
+  "⛔ Refusé : la mémoire GLOBALE est en LECTURE SEULE pour l'agent. " +
+  "Les préférences utilisateur se gèrent dans l'interface Pi-Web (onglet Mémoire) — " +
+  "l'agent ne peut ni y écrire ni y supprimer d'entrée, car cette mémoire est partagée " +
+  "par tous les projets. Utilise scope='project' pour ce qui concerne ce projet " +
+  "(memory_search avec scope='all' permet toujours de relire la mémoire globale).";
 
 /** Extrait compact d'un contenu pour l'affichage des résultats de recherche. */
 function excerpt(content: string, max = 300): string {
@@ -32,7 +47,7 @@ function excerpt(content: string, max = 300): string {
 
 const SCOPE_PARAM = Type.Union([Type.Literal("project"), Type.Literal("global")], {
   description:
-    "Portée de la mémoire : 'project' = liée au projet courant (décisions techniques, patterns du repo), 'global' = préférences utilisateur valables partout.",
+    "Portée de la mémoire : 'project' = liée au projet courant (décisions techniques, patterns du repo) — SEULE portée d'écriture. 'global' (préférences utilisateur, partagées entre tous les projets) est en LECTURE SEULE pour l'agent : elle se gère dans l'interface Pi-Web.",
 });
 
 // ── memory_store ─────────────────────────────────────────
@@ -65,11 +80,11 @@ export const memoryStoreToolDef = defineTool({
   name: "memory_store",
   label: "Memory Store",
   description:
-    "Mémorise une information durable pour les sessions futures. Utilise ce tool pour : 1) stocker une décision technique du projet (architecture, librairie choisie, commande de build) avec scope='project', 2) stocker une préférence utilisateur globale (style de code, langue, workflow) avec scope='global', 3) stocker un pattern récurrent du projet avec scope='project'. N'utilise PAS ce tool pour des informations temporaires ou déjà visibles dans les fichiers du repo.",
+    "Mémorise une information durable pour les sessions futures. Utilise ce tool pour : 1) stocker une décision technique du projet (architecture, librairie choisie, commande de build) avec scope='project', 2) stocker un pattern récurrent du projet avec scope='project'. Toujours scope='project' : la mémoire globale (préférences utilisateur) est en LECTURE SEULE pour l'agent et se gère dans l'interface Pi-Web. N'utilise PAS ce tool pour des informations temporaires ou déjà visibles dans les fichiers du repo.",
   promptSnippet: "Save durable knowledge (decisions, preferences, patterns) for future sessions",
   promptGuidelines: [
     "Use memory_store when the user states a preference or validates a technical decision worth remembering",
-    "Prefer scope='project' for project-specific facts, scope='global' for user-wide preferences",
+    "Always use scope='project': the global memory (user preferences) is read-only for the agent and is managed in the Pi-Web UI",
     "Reusing an existing title UPDATES the memory instead of duplicating it",
   ],
   parameters: memoryStoreSchema,
@@ -81,7 +96,15 @@ export const memoryStoreToolDef = defineTool({
     ctx: any
   ) {
     try {
-      const result = await upsertMemory(resolveScope(params.scope, ctx), {
+      // Verrou d'isolation : aucune écriture en mémoire globale depuis l'agent.
+      if (params.scope === "global") {
+        return {
+          content: [{ type: "text" as const, text: GLOBAL_WRITE_REFUSED_TEXT }],
+          details: {},
+        };
+      }
+
+      const result = await upsertMemory(writeScope(ctx), {
         title: params.title,
         content: params.content,
         type: params.type,
@@ -213,7 +236,7 @@ export const memoryDeleteToolDef = defineTool({
   name: "memory_delete",
   label: "Memory Delete",
   description:
-    "Supprime une mémoire obsolète ou erronée (par titre exact). Utilise ce tool uniquement sur demande explicite de l'utilisateur ou pour corriger une information fausse. Les résumés de compaction (type 'summary') ne peuvent PAS être supprimés.",
+    "Supprime une mémoire obsolète ou erronée (par titre exact). Utilise ce tool uniquement sur demande explicite de l'utilisateur ou pour corriger une information fausse. La mémoire GLOBALE est en lecture seule pour l'agent : elle se gère dans l'interface Pi-Web. Les résumés de compaction (type 'summary') ne peuvent PAS être supprimés.",
   promptSnippet: "Delete an obsolete or wrong memory entry",
   parameters: memoryDeleteSchema,
   async execute(
@@ -224,7 +247,15 @@ export const memoryDeleteToolDef = defineTool({
     ctx: any
   ) {
     try {
-      const result = await deleteMemory(resolveScope(params.scope, ctx), params.title);
+      // Verrou d'isolation : la mémoire globale n'est pas supprimable par l'agent.
+      if (params.scope === "global") {
+        return {
+          content: [{ type: "text" as const, text: GLOBAL_WRITE_REFUSED_TEXT }],
+          details: {},
+        };
+      }
+
+      const result = await deleteMemory(writeScope(ctx), params.title);
 
       if (result.ok) {
         const scopeLabel = params.scope === "project" ? "projet" : "globale";

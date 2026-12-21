@@ -3,7 +3,7 @@
 // du message _streaming, concaténation des deltas, timing de la réflexion,
 // tool calls, finalisation, timeout et dédup par id.
 import { describe, it, expect, vi } from "vitest";
-import { applyPiEvent, appendMessageDedup, findPendingUserMessages, getToolCallFallbackCount, isSameMessage, isSnapshotOlderThanLocalUser, mergeHistoryWithPending, mergeSnapshotWithLocalInFlight, prependHistoryBatch, normalizeUserContentForMatch, resetToolCallFallbackCount, PENDING_LAST_USER_KEEP_MS, PENDING_WINDOW_SKEW_MS } from "./pi-events";
+import { applyPiEvent, appendMessageDedup, findPendingUserMessages, getToolCallFallbackCount, isSameMessage, isSnapshotOlderThanLocalUser, mergeHistoryWithPending, mergeSnapshotWithLocalInFlight, prependHistoryBatch, normalizeUserContentForMatch, resetToolCallFallbackCount, PENDING_LAST_USER_KEEP_MS, PENDING_WINDOW_SKEW_MS, PENDING_USER_MAX_AGE_MS } from "./pi-events";
 import type { DisplayMessage, PiEvent } from "../types";
 
 // ── Helpers de construction d'événements ─────────────────────────────
@@ -491,18 +491,43 @@ describe("findPendingUserMessages — messages user en vol", () => {
     expect(findPendingUserMessages([pending], history, NOW)).toHaveLength(0);
   });
 
-  it("préserve un message user ANCIEN absent d'un historique COMPLET (plus de fenêtre d'âge — incident Yuki)", () => {
+  it("préserve un message user ANCIEN identifié (clientMsgId) absent d'un historique COMPLET", () => {
     // Le rattrapage (1,96 Mo) peut prendre > 15 s à arriver : l'ancienne
-    // fenêtre d'âge faisait disparaître la question. Absent de l'historique
-    // complet = non confirmé → préservé quel que soit l'âge.
-    const old = userMsg("opti-old", "ma question", NOW - 16_000);
+    // fenêtre d'âge faisait disparaître la question. Avec un `clientMsgId`
+    // (LOT 2 : tout envoi du client actuel en porte un), la bulle reste
+    // préservée jusqu'à PENDING_USER_MAX_AGE_MS (5 min).
+    const old = { ...userMsg("opti-old", "ma question", NOW - 16_000), clientMsgId: "uuid-old" };
     const missing = findPendingUserMessages([old], [userMsg("h1", "vieux", NOW - 60_000)], NOW);
     expect(missing).toHaveLength(1);
     expect(missing[0].id).toBe("opti-old");
   });
 
-  it("préserve aussi un message ancien quand l'historique reçu est VIDE", () => {
-    const old = userMsg("opti-old", "ancien", NOW - 16_000);
+  it("② ÉCARTE un message user ancien SANS clientMsgId (hors fenêtre courte)", () => {
+    // Correctif 2026-12-21 : « absent de l'historique → préservé quel que soit
+    // l'âge » faisait survivre indéfiniment une bulle polluée (fil écrit dans le
+    // mauvais projet, cache d'un autre projet). Sans identifiant client, une
+    // bulle absente de l'historique n'est crue « en vol » que dans la fenêtre
+    // courte (PENDING_USER_WINDOW_MS).
+    const old = userMsg("opti-old", "bulle polluée", NOW - 16_000);
+    expect(findPendingUserMessages([old], [userMsg("h1", "vieux", NOW - 60_000)], NOW)).toHaveLength(0);
+  });
+
+  it("② ÉCARTE une bulle trop VIEILLE même avec un clientMsgId (au-delà de PENDING_USER_MAX_AGE_MS)", () => {
+    // Les 5 bulles de l'incident (11:22) recopiées dans le chat d'un autre
+    // projet : identifiées, jamais confirmées. L'historique reçu est plus
+    // ANCIEN qu'elles (donc la borne « backend plus récent » ne les jette pas) :
+    // seule la borne d'âge les écarte — sans elle, elles survivaient à
+    // indéfiniment à chaque resynchronisation.
+    const polluted = { ...userMsg("c-1", "message d'un autre projet", NOW - PENDING_USER_MAX_AGE_MS - 60_000), clientMsgId: "uuid-1" };
+    const history = [userMsg("h1", "vieux", NOW - 900_000), userMsg("h2", "moins vieux", NOW - 800_000)];
+    expect(findPendingUserMessages([polluted], history, NOW)).toHaveLength(0);
+    // …alors qu'une bulle identifiée RÉCENTE (dans la fenêtre) est conservée.
+    const fresh = { ...userMsg("c-2", "message d'un autre projet", NOW - 2_000), clientMsgId: "uuid-2" };
+    expect(findPendingUserMessages([fresh], history, NOW)).toHaveLength(1);
+  });
+
+  it("préserve aussi un message ancien identifié quand l'historique reçu est VIDE", () => {
+    const old = { ...userMsg("opti-old", "ancien", NOW - 16_000), clientMsgId: "uuid-vide" };
     expect(findPendingUserMessages([old], [], NOW)).toHaveLength(1);
   });
 
@@ -555,8 +580,9 @@ describe("findPendingUserMessages — messages user en vol", () => {
   it("préserve un candidat RÉCENT absent d'un historique FENÊTRÉ (plus récent que la fenêtre)", () => {
     // Le scénario incident : rattrapage fenêtré construit AVANT le commit de
     // la question — la question est plus récente que tout ce que la fenêtre
-    // contient, donc non confirmable → préservée.
-    const pending = userMsg("opti-1", "ma question", NOW - 20_000); // > 15 s
+    // contient, donc non confirmable → préservée (identifiée par clientMsgId,
+    // dans la fenêtre d'âge).
+    const pending = { ...userMsg("opti-1", "ma question", NOW - 20_000), clientMsgId: "uuid-1" }; // > 15 s
     const history = [userMsg("h1", "vieux", NOW - 900_000), userMsg("h2", "récent", NOW - 100)];
     const missing = findPendingUserMessages([pending], history, NOW, undefined, { windowFrom: 40 });
     expect(missing).toHaveLength(1);

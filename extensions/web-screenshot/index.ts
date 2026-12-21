@@ -20,8 +20,9 @@
  *
  * Sources supportées :
  *   - html      : chaîne HTML inline → écrite dans /tmp puis chargée via file://
- *   - htmlPath  : chemin vers un fichier HTML local → file://
- *   - url       : URL distante utilisée telle quelle
+ *   - htmlPath  : chemin vers un fichier HTML local → file:// (PÉRIMÈTRE : projet
+ *                 courant + sous-projets liés + /tmp du projet ; symlinks résolus)
+ *   - url       : URL distante http(s) uniquement (file:// et autres schémas refusés)
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -29,6 +30,11 @@ import { execSync, spawn } from "child_process";
 import { randomUUID } from "crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import path from "path";
+import { pathToFileURL } from "url";
+// Périmètre disque : MÊMES fonctions que la barrière B (fs-guard.ts) — une seule
+// règle, donc aucune divergence possible entre `read` et `web_screenshot`.
+import { checkFsPath } from "../../backend/src/pi/fs-guard.js";
+import { buildIsolationTarget, isolationRoots } from "../../backend/src/utils/isolation.js";
 
 type JSONSchema = { type: string; [key: string]: unknown };
 
@@ -51,6 +57,54 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+// ─── Périmètre de capture (fermeture du trou d'isolation) ─────────────────
+// Chromium tourne CÔTÉ HÔTE, hors bac à sable bwrap : sans contrôle, `htmlPath`
+// lisait `/projects/<autre projet>/...` et `url: file:///...` n'importe quel
+// fichier de la machine. Le périmètre appliqué est celui de la barrière B
+// (backend/src/pi/fs-guard.ts) : cwd du projet courant + sous-projets liés +
+// /tmp propre au projet, liens symboliques résolus (un symlink sortant est
+// refusé). Les mêmes fonctions sont appelées — pas de 2e règle.
+
+/** Schémas d'URL acceptés pour une capture distante (jamais `file:`, `data:`…). */
+const ALLOWED_URL_PROTOCOLS = ["http:", "https:"];
+
+/**
+ * L'URL fournie est-elle une URL DISTANTE capturable ?
+ * false pour tout schéma autre que http/https (`file://` en tête), et pour une
+ * chaîne qui n'est pas une URL absolue (un chemin local doit passer par htmlPath).
+ */
+export function isAllowedScreenshotUrl(raw: string): boolean {
+  try {
+    return ALLOWED_URL_PROTOCOLS.includes(new URL(raw).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verdict de périmètre pour un `htmlPath` : même résolution RÉELLE que la
+ * barrière B (donc `..` et liens symboliques inclus), racines calculées par
+ * `buildIsolationTarget` + `isolationRoots`. Ne lève jamais.
+ */
+export function checkScreenshotPath(
+  rawPath: string,
+  cwd: string,
+  projectId: string | null
+): { allowed: boolean; path: string } {
+  try {
+    const target = buildIsolationTarget(projectId, cwd);
+    const verdict = checkFsPath(rawPath, {
+      cwd: target.cwd,
+      roots: isolationRoots(target),
+      tmpDir: target.tmpDir,
+    });
+    return { allowed: verdict.allowed, path: verdict.path };
+  } catch {
+    // Erreur interne : on refuse (fail-closed) — l'outil lit côté hôte.
+    return { allowed: false, path: path.resolve(rawPath) };
+  }
 }
 
 // ─── Pi-Web attachments ─────────────────────────────────
@@ -276,7 +330,7 @@ const parameters = {
     url: {
       type: "string",
       description:
-        "URL distante à capturer pour vérifier un rendu (ex. https://example.com). Alternative à html/htmlPath.",
+        "URL distante à capturer pour vérifier un rendu (ex. https://example.com). http(s) uniquement : file:// et tout autre schéma sont refusés. Alternative à html/htmlPath.",
     },
     html: {
       type: "string",
@@ -285,7 +339,8 @@ const parameters = {
     },
     htmlPath: {
       type: "string",
-      description: "Chemin vers un fichier HTML local à rendre (chargé via file://).",
+      description:
+        "Chemin vers un fichier HTML local à rendre (chargé via file://). Doit rester dans le périmètre du projet courant : son dossier, ses sous-projets liés ou son /tmp (sinon refus).",
     },
     width: {
       type: "number",
@@ -335,6 +390,7 @@ export default function (pi: ExtensionAPI) {
       "Utilisez web_screenshot pour VÉRIFIER un RENDU (mockup HTML, page locale du projet, URL pour constater un rendu) ou pour MONTRER une capture au user.",
       "Pour LIRE du texte ou une documentation : utilisez Libry (librarian_search, puis librarian_archive) — jamais web_screenshot, qui est lent, coûteux et imprécis pour du texte.",
       "Passez du HTML inline via le paramètre html, un fichier via htmlPath, ou une URL via url.",
+      "htmlPath doit rester dans le périmètre du projet (son dossier, ses sous-projets liés, son /tmp) ; url n'accepte que http(s).",
       "Ajustez width/height pour contrôler la taille du viewport (défaut 1440x900).",
     ],
     parameters,
@@ -376,14 +432,49 @@ export default function (pi: ExtensionAPI) {
       // Déclarés hors du `try` pour que le `finally` puisse TOUJOURS nettoyer.
       let tempHtmlPath: string | null = null;
       let outPath = ""; // chemin du PNG temporaire (nettoyé dans le `finally`)
+      // cwd du projet courant : sert au périmètre de capture ET au rattachement.
+      const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : "";
       try {
         if (params.html) {
           tempHtmlPath = `/tmp/web-screenshot-${Date.now()}.html`;
           writeFileSync(tempHtmlPath, params.html, "utf-8");
           target = `file://${tempHtmlPath}`;
         } else if (params.htmlPath) {
-          target = `file://${path.resolve(params.htmlPath)}`;
+          // REFUS EXPLICITE si le fichier sort du périmètre du projet courant.
+          const scopeProjectId = resolveProjectIdFromCwd(cwd);
+          const verdict = checkScreenshotPath(params.htmlPath, cwd, scopeProjectId);
+          if (!verdict.allowed) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text:
+                    `web_screenshot: refused — htmlPath "${params.htmlPath}" is outside this project's disk sandbox. ` +
+                    `Only the project directory, its linked sub-projects and its own /tmp can be captured ` +
+                    `(a symlink pointing outside is refused too). Nothing was rendered. ` +
+                    "Use html for inline markup, or a relative path inside the project.",
+                },
+              ],
+              details: {},
+            };
+          }
+          target = pathToFileURL(verdict.path).href;
         } else if (params.url) {
+          // REFUS EXPLICITE de tout ce qui n'est pas http(s) (`file://` en tête).
+          if (!isAllowedScreenshotUrl(params.url)) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text:
+                    `web_screenshot: refused — url "${params.url}" is not an http(s) URL. ` +
+                    `Only http:// and https:// pages can be captured; file://, data: and other schemes are blocked. ` +
+                    `For a local page of this project use htmlPath, for inline markup use html.`,
+                },
+              ],
+              details: {},
+            };
+          }
           target = params.url;
         } else {
           return {
@@ -422,7 +513,6 @@ export default function (pi: ExtensionAPI) {
         // puisse le voir dans son browser (URL cliquable) sans commande docker.
         // BUG12 : le projectId est l'UUID résolu par le pont backend — si la
         // résolution échoue, on n'enregistre RIEN (pas d'id inventé) et on le dit.
-        const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : "";
         const projectId = resolveProjectIdFromCwd(cwd);
         if (!projectId) {
           console.warn(

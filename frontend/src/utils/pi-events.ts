@@ -180,6 +180,23 @@ export const PENDING_WINDOW_SKEW_MS = 120_000;
  * la règle de contenu, indépendamment de l'âge.
  */
 export const PENDING_LAST_USER_KEEP_MS = 120_000;
+/**
+ * ② ÂGE MAXIMAL d'une bulle user « en attente » (horloge CLIENT : `now - ts`).
+ *
+ * Pourquoi une borne DURE : la règle « absent de l'historique reçu → NON
+ * confirmé → préservé, quel que soit l'âge » faisait survivre à TOUTES les
+ * resynchronisations une bulle qui n'a jamais été envoyée à ce projet (fil
+ * décalé par un changement de projet, cache pollué d'un autre projet). Elle
+ * était donc ré-écrite indéfiniment dans le store et le cache du projet affiché
+ * (incident du 2026-12-21 : 5 bulles d'un projet lié dans le chat d'un projet
+ * non lié, sans aucune réponse d'assistant entre elles).
+ *
+ * Au-delà de cette fenêtre courte, une bulle absente de l'historique n'est plus
+ * « un envoi en vol » : c'est une copie polluée, elle est ÉCARTÉE. La fenêtre
+ * est alignée sur STALE_STREAMING_MS (5 min) : au-delà, un envoi non commité
+ * n'a plus de raison d'être encore en vol.
+ */
+export const PENDING_USER_MAX_AGE_MS = 300_000;
 
 // ── (fix chronologie) Messages user porteurs de pièce jointe ───────────────
 // Le message est COMMITÉ par le backend avec le bloc de refs d'attachement en
@@ -406,7 +423,10 @@ export function findPendingUserMessages(
       !m._streaming &&
       typeof m.timestamp === "number" &&
       Number.isFinite(m.timestamp) &&
-      now - m.timestamp >= 0
+      now - m.timestamp >= 0 &&
+      // ② BORNE D'ÂGE : voir PENDING_USER_MAX_AGE_MS — une bulle « en attente »
+      // trop vieille n'est plus un envoi en vol mais une copie polluée.
+      now - m.timestamp <= PENDING_USER_MAX_AGE_MS
   );
   if (candidates.length === 0) return [];
 
@@ -498,9 +518,14 @@ export function findPendingUserMessages(
     if (attIds.length > 0 && attIds.every((id) => historyAttachmentIds.has(id))) return false;
 
     const content = normalizeUserContentForMatch(c.content || "");
-    if (!content) return true; // non identifiable (ex. image seule) → conservé
+    if (!content) return now - ts < windowMs; // non identifiable (ex. image seule) → préservé dans la fenêtre courte seulement
     if (lastUserContent !== null && lastUserContent === content) return false; // commité en dernier user (flux normal)
-    if (!historyUserContents.has(content)) return true; // absent de l'historique reçu → NON confirmé → préservé, quel que soit l'âge
+    // ② ABSENT de l'historique reçu → NON confirmé. Ce n'est plus « préservé quel
+    // que soit l'âge » : sans identifiant client (le cas de tout message ancien
+    // ou d'un client antérieur au lot 2), seule la fenêtre COURTE (windowMs)
+    // autorise à croire que l'envoi est encore en vol. Au-delà : écarté (copie
+    // périmée / polluée qui ne doit jamais être ré-écrite dans le fil).
+    if (!historyUserContents.has(content)) return now - ts < windowMs;
     // Présent mais PAS en dernier user (doublon ancien) : récent → nouvel
     // envoi à contenu identique (préservé) ; ancien → déjà commité (jeté).
     return now - ts < windowMs;

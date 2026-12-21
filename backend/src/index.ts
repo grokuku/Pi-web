@@ -830,21 +830,40 @@ wss.on("close", () => clearInterval(interval));
 
 // ─── WebSocket Message Handler ─────────────────────────
 async function handleWsMessage(ws: ExtendedWS, msg: any) {
-  // Always update ws.projectId when a projectId is provided
-  // This ensures fallback routing uses the latest project context
-  if (msg.projectId) ws.projectId = msg.projectId;
+  // ── ③ ÉTANCHÉITÉ : PLUS de repli « dernier projet vu » sur ce socket ──
+  // Avant : le projectId reçu était mémorisé sur le socket puis servait de
+  // repli aux messages suivants — le projectId était COLLANT, donc un message
+  // sans projectId était routé vers le dernier projet ayant parlé sur la même
+  // connexion (deux projets dans un onglet/onglet resté ouvert ⇒ écriture dans
+  // le mauvais projet). Désormais le projectId est lu UNIQUEMENT dans le
+  // message ; `ws.projectId` n'est plus qu'un libellé de traçabilité (posé par
+  // `subscribe`, utilisé par les logs de connexion/déconnexion) et ne route
+  // JAMAIS rien.
+  const projectId = typeof msg?.projectId === "string" ? msg.projectId : "";
 
-  const projectId = msg.projectId || ws.projectId || "";
+  // Helper : un message de projet SANS projectId est REFUSÉ explicitement.
+  function requireProjectId(): string | null {
+    if (projectId) return projectId;
+    logger.warn("ws", "message sans projectId refusé", { type: msg?.type ?? null });
+    ws.send(
+      JSON.stringify({
+        type: "error",
+        error: "projectId is required",
+        code: "PROJECT_ID_REQUIRED",
+      })
+    );
+    return null;
+  }
 
   // Helper to validate project exists
   function getValidatedProject(pid: string): Project | null {
     if (!pid) {
-      ws.send(JSON.stringify({ type: "error", error: "projectId is required" }));
+      ws.send(JSON.stringify({ type: "error", error: "projectId is required", code: "PROJECT_ID_REQUIRED" }));
       return null;
     }
     const project = getProject(pid);
     if (!project) {
-      ws.send(JSON.stringify({ type: "error", error: `Project not found: ${pid}` }));
+      ws.send(JSON.stringify({ type: "error", error: `Project not found: ${pid}`, code: "PROJECT_NOT_FOUND" }));
       return null;
     }
     return project;
@@ -856,27 +875,28 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     // les events pi_event. Le serveur ne route un event QUE vers les sockets
     // abonnés au projet concerné (Set<projectId> par socket).
     case "subscribe": {
-      const pid = msg.projectId || projectId;
-      if (pid) {
-        ws.subscribedProjects.add(pid);
-        // Correctif 1 (observabilité réception) : la demande d'abonnement du
-        // client était invisible — une enquête ne voyait que les ENVOIS.
-        logger.info("ws", "subscribe reçu", { projectId: pid });
-      }
+      const pid = requireProjectId();
+      if (!pid) break;
+      ws.subscribedProjects.add(pid);
+      // Libellé de traçabilité uniquement (jamais utilisé pour router).
+      ws.projectId = pid;
+      // Correctif 1 (observabilité réception) : la demande d'abonnement du
+      // client était invisible — une enquête ne voyait que les ENVOIS.
+      logger.info("ws", "subscribe reçu", { projectId: pid });
       break;
     }
     case "unsubscribe": {
-      const pid = msg.projectId || projectId;
-      if (pid) {
-        ws.subscribedProjects.delete(pid);
-        logger.info("ws", "unsubscribe reçu", { projectId: pid });
-      }
+      const pid = requireProjectId();
+      if (!pid) break;
+      ws.subscribedProjects.delete(pid);
+      logger.info("ws", "unsubscribe reçu", { projectId: pid });
       break;
     }
 
     // ── Pi Actions (now project-scoped) ──
     case "pi_start": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) return;
       const project = getValidatedProject(pid);
       if (!project) return;
       const cwd = project.cwd;
@@ -971,6 +991,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     // (idempotent + sérialisé, cf. e9e88be) puis envoi de l'historique (fenêtre
     // plafonnée, chargement par lots).
     case "pi_history_request": {
+      if (!requireProjectId()) break;
       // Correctif 1 : la demande de resync du client était totalement
       // invisible (seul l'envoi pi_history était tracé). Première question de
       // toute enquête « UI périmée » : est-ce que le client a DEMANDÉ ?
@@ -1028,7 +1049,8 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     // « Tout afficher » : tout ce qui précède le curseur en un seul appel
     // (choix explicite de l'utilisateur, payload potentiellement gros → WARN).
     case "pi_history_page": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) break;
       // Correctif 1 : réception tracée avec le curseur demandé (before/all) —
       // distingue une pagination utilisateur d'un « Tout afficher ».
       logger.info("ws", "pi_history_page reçu", {
@@ -1101,6 +1123,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
 
     // ── List available sessions for a project ──
     case "pi_list_sessions": {
+      if (!requireProjectId()) break;
       const project = getProject(projectId);
       if (!project) {
         ws.send(JSON.stringify({ type: "error", error: "Project not found" }));
@@ -1116,7 +1139,8 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     }
 
     case "pi_prompt": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) return;
       const project = getValidatedProject(pid);
       if (!project) return;
       const { message, images } = msg;
@@ -1212,7 +1236,8 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     }
 
     case "pi_abort": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) return;
       // Observabilité incident : un Stop utilisateur était TOTALEMENT
       // invisible (aucune trace avant abortPi) — impossible de distinguer
       // dans les logs un abort volontaire d'une génération qui meurt seule.
@@ -1233,7 +1258,8 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     // un pi_abort de SESSION ne doit pas tuer les runs détachés (LOT 2) — seuls
     // ces stops explicites le font. Best-effort : registre absent = no-op.
     case "pi_subagent_stop": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) return;
       const runId = typeof msg.runId === "string" && msg.runId ? msg.runId : undefined;
       if (!getValidatedProject(pid)) return;
       logger.warn("ws", "pi_subagent_stop reçu", { projectId: pid, runId: runId ?? null });
@@ -1256,7 +1282,8 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
 
     // ── Mode switching ──
     case "mode_switch": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) return;
       const { mode } = msg;
       if (!getValidatedProject(pid) || !mode) return;
       try {
@@ -1268,7 +1295,8 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     }
 
     case "pi_steer": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) return;
       const { message, images } = msg;
       // LOT 2 : cf. pi_prompt — un steer crée lui aussi une entrée `user` que
       // l'on doit pouvoir relier à la bulle optimiste du client.
@@ -1297,20 +1325,23 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
 
     // ── Terminal Actions (now project-scoped, persist across connections) ──
     case "terminal_input": {
-      const { projectId: termProjectId, data } = msg;
-      writeToTerminal(termProjectId || projectId, data);
+      const pid = requireProjectId();
+      if (!pid) break;
+      writeToTerminal(pid, msg.data);
       break;
     }
 
     case "terminal_resize": {
-      const { projectId: termProjectId, cols, rows } = msg;
-      resizeTerminal(termProjectId || projectId, cols, rows);
+      const pid = requireProjectId();
+      if (!pid) break;
+      resizeTerminal(pid, msg.cols, msg.rows);
       break;
     }
 
     case "terminal_create": {
-      const { projectId: termProjectId, cwd } = msg;
-      const pid = termProjectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) break;
+      const { cwd } = msg;
       const project = getProject(pid);
       if (!project) {
         ws.send(JSON.stringify({ type: "error", error: `Project not found: ${pid}` }));
@@ -1342,14 +1373,16 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     }
 
     case "terminal_kill": {
-      const { projectId: termProjectId } = msg;
-      killTerminal(termProjectId || projectId);
+      const pid = requireProjectId();
+      if (!pid) break;
+      killTerminal(pid);
       break;
     }
 
     // ── Request terminal buffer (for reconnection) ──
     case "terminal_buffer": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) break;
       const buffer = getTerminalBuffer(pid);
       ws.send(JSON.stringify({
         type: "terminal_buffer",
@@ -1367,7 +1400,8 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
 
     // ── Design → Chat bridge ──
     case "design_send_to_chat": {
-      const pid = msg.projectId || projectId;
+      const pid = requireProjectId();
+      if (!pid) return;
       const { html, css } = msg;
       if (!getValidatedProject(pid)) return;
       try {

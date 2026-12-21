@@ -195,13 +195,13 @@ Archive a web page as technical documentation in the local library. ALWAYS use t
 
 ### memory_store
 
-Mémorise une information durable pour les sessions futures. Utilise ce tool pour : 1) stocker une décision technique du projet (architecture, librairie choisie, commande de build) avec scope='project', 2) stocker une préférence utilisateur globale (style de code, langue, workflow) avec scope='global', 3) stocker un pattern récurrent du projet avec scope='project'. N'utilise PAS ce tool pour des informations temporaires ou déjà visibles dans les fichiers du repo.
+Mémorise une information durable pour les sessions futures. Utilise ce tool pour : 1) stocker une décision technique du projet (architecture, librairie choisie, commande de build) avec scope='project', 2) stocker un pattern récurrent du projet avec scope='project'. Toujours scope='project' : la mémoire globale (préférences utilisateur) est en LECTURE SEULE pour l'agent et se gère dans l'interface Pi-Web. N'utilise PAS ce tool pour des informations temporaires ou déjà visibles dans les fichiers du repo.
 
 - snippet : Save durable knowledge (decisions, preferences, patterns) for future sessions
 
 - guidelines :
   - Use memory_store when the user states a preference or validates a technical decision worth remembering
-  - Prefer scope='project' for project-specific facts, scope='global' for user-wide preferences
+  - Always use scope='project': the global memory (user preferences) is read-only for the agent and is managed in the Pi-Web UI
   - Reusing an existing title UPDATES the memory instead of duplicating it
 
 ### memory_search
@@ -216,7 +216,7 @@ Recherche dans la mémoire persistante (sessions passées) : décisions projet, 
 
 ### memory_delete
 
-Supprime une mémoire obsolète ou erronée (par titre exact). Utilise ce tool uniquement sur demande explicite de l'utilisateur ou pour corriger une information fausse. Les résumés de compaction (type 'summary') ne peuvent PAS être supprimés.
+Supprime une mémoire obsolète ou erronée (par titre exact). Utilise ce tool uniquement sur demande explicite de l'utilisateur ou pour corriger une information fausse. La mémoire GLOBALE est en lecture seule pour l'agent : elle se gère dans l'interface Pi-Web. Les résumés de compaction (type 'summary') ne peuvent PAS être supprimés.
 
 - snippet : Delete an obsolete or wrong memory entry
 

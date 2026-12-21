@@ -366,6 +366,17 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
 
   const hasContent = messages.length > 0;
   const prevProjectIdRef = useRef(projectId);
+  // ── ① ÉTANCHÉITÉ INTER-PROJETS : projet AFFICHÉ à cet instant ──
+  // Mis à jour PENDANT le render (donc avant tout effet) : c'est la seule
+  // vérité disponible pour les écritures DIFFÉRÉES (debounce 500 ms) et pour
+  // les handlers d'événements dont la fermeture peut être en retard d'un render
+  // sur le nouveau projet (un handler abonné pour A peut recevoir un frame
+  // entre le commit qui affiche B et le ré-abonnement des effets).
+  // Avant, ces chemins comparaient au `projectId` de la fermeture : un frame de
+  // A traité après le passage à B était `pid === projectId` → écrit / affiché
+  // dans B (puis le debounce 500 ms recopiait le fil de A dans le cache de B).
+  const currentProjectIdRef = useRef(projectId);
+  currentProjectIdRef.current = projectId;
 
   // ── Project switching ──
   useEffect(() => {
@@ -455,13 +466,23 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   // elle ne bloque plus le thread principal pendant le streaming, et le
   // plafonnement se compte en OCTETS (plafond global + éviction LRU des autres
   // fils), plus en nombre de messages.
+  //
+  // ⚠️ ① ÉTANCHÉITÉ : le timer est armé POUR le projet affiché à CE render
+  // (`pid`) avec l'instantané `messages` de CE render, et l'écriture n'a lieu
+  // que si ce projet est TOUJOURS celui qui est affiché quand le timer se
+  // déclenche. Avant : le timer écrivait `messagesRef.current` (état VIVANT,
+  // qui peut déjà appartenir au projet suivant) sous le `projectId` du render →
+  // un changement de projet dans la fenêtre de 500 ms recopiait le fil de A dans
+  // la case de B (store + cache).
   useEffect(() => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    const pid = projectId;
+    const snapshot = messages;
     saveTimerRef.current = setTimeout(() => {
-      if (!projectId) return;
-      chatHistory.saveMessages(messagesRef.current);
-      if (!localCacheDisabledRef.current) void writeThreadCache(projectId, messagesRef.current);
       saveTimerRef.current = null;
+      if (!pid || currentProjectIdRef.current !== pid) return;
+      chatHistory.saveMessagesFor(snapshot, pid);
+      if (!localCacheDisabledRef.current) void writeThreadCache(pid, snapshot);
     }, 500);
     return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
   }, [messages, projectId]);
@@ -530,7 +551,10 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // affichée → `setMessages(mergedDisplay)` écrasait le fil (pi_history est
       // émis ~2 ms après pi_prompt, AVANT le commit du message).
       // PROJET NON AFFICHÉ : le store est la seule source (pas de state React).
-      const existing = pid === projectId ? messagesRef.current : chatHistory.getMessagesFor(pid);
+      // (① étanchéité) le projet AFFICHÉ est lu dans la ref synchrone, pas dans
+      // la fermeture de l'effet : un pi_history pour A traité juste après le
+      // passage à B ne doit pas écrire le fil de A dans l'affichage de B.
+      const existing = pid === currentProjectIdRef.current ? messagesRef.current : chatHistory.getMessagesFor(pid);
       const streamingMsgs = existing.filter(m => m._streaming);
 
       // needsHistory (filet de secours, régression 6210d1c) : un pi_history
@@ -549,7 +573,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
         // Réservé au projet AFFICHÉ : la méta est l'état du chat courant (les
         // projets en arrière-plan re-synchroniseront leur curseur à l'activation
         // via pi_history_request).
-        if (pid !== projectId) return;
+        if (pid !== currentProjectIdRef.current) return;
         const meta =
           typeof m.from === "number" && typeof m.total === "number"
             ? { from: m.from, total: m.total, hasMore: !!m.hasMore }
@@ -654,7 +678,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       }
       chatHistory.saveMessagesFor(finalMerged, pid);
 
-      if (pid === projectId) {
+      if (pid === currentProjectIdRef.current) {
         setMessages(finalMerged);
         // La vérité backend est affichée : le bandeau cache local tombe.
         setLocalCacheOnly(false);
@@ -687,7 +711,8 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // arrivant après un changement de projet est ignorée : appliquer son
       // curseur au nouveau projet affiché mélangerait deux listes distinctes
       // (la resync à l'activation re-pose un curseur frais de toute façon).
-      if (pid !== projectId) return;
+      // (① étanchéité) projet affiché lu dans la ref synchrone.
+      if (pid !== currentProjectIdRef.current) return;
       // Désarmement du loader + timeout de sécurité.
       if (loadingEarlierTimerRef.current) clearTimeout(loadingEarlierTimerRef.current);
       loadingEarlierRef.current = false;
@@ -1092,7 +1117,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // event). Le run est rattaché au toolCall `delegate` (FIFO + fonction).
       if (evt.type === "subagent") {
         const env = evt as unknown as SubagentEnvelope;
-        const msgs = pid === projectId ? messagesRef.current : chatHistory.getMessagesFor(pid);
+        const msgs = pid === currentProjectIdRef.current ? messagesRef.current : chatHistory.getMessagesFor(pid);
         // ÉTANCHÉITÉ inter-projets : le pid de la frame borne le run — le store
         // ignore les enveloppes incohérentes, marque chaque run de son projet
         // et ne le rattachera qu'aux toolCalls `delegate` du même projet. Un
@@ -1103,7 +1128,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       }
 
       // ── Message content updates — route to the correct project's store ──
-      if (pid === projectId) {
+      // (① étanchéité) projet AFFICHÉ lu dans la ref synchrone : la fermeture de
+      // cet effet peut être en retard d'un render sur le nouveau projet.
+      if (pid === currentProjectIdRef.current) {
         // (C4) Reprises automatiques (auto_retry_start/auto_retry_end, relayés
         // par le backend) : bandeau discret pendant le backoff ; retiré à la
         // fin de la reprise (succès, échec définitif, annulation).

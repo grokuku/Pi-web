@@ -575,14 +575,21 @@ const PI_WEB_URL = process.env.PI_WEB_URL || "http://localhost:3000";
  *    (session.ts) : l'extension tourne dans le MÊME process que le backend
  *    (chargée par jiti) → résolution SYNCHRONE et fiable, indépendante d'un
  *    match de cwd exact par HTTP. C'est ce qui garantit que les events
- *    sous-agents sont routés vers les sockets abonnés au VRAI projectId (UUID)
- *    — sans ce pont, un cwd non strictement égal retombait sur le NOM DE
- *    DOSSIER (aucun socket abonné → streaming invisible).
+ *    sous-agents sont routés vers les sockets abonnés au VRAI projectId (UUID).
  * 2. Repli HTTP /api/projects (même logique qu'avant).
- * 3. Dernier recours : nom du dossier.
+ *
+ * ⚠️ PLUS DE REPLI « NOM DE DOSSIER » : l'ancien dernier recours renvoyait le
+ * basename du cwd comme projectId — un identifiant INEXISTANT (aucun socket
+ * abonné → streaming sous-agent invisible) ou, pire, le mauvais projet.
+ * L'ambiguïté (plusieurs projets sur le même cwd) n'est JAMAIS tranchée au
+ * hasard : on refuse explicitement (null + erreur tracée). Les appelants
+ * doivent traiter `null` comme « non résolu » et le DIRE.
  */
-async function resolveProjectId(cwd: string): Promise<string> {
-  const fallback = cwd.split("/").pop() || "";
+async function resolveProjectId(cwd: string): Promise<string | null> {
+  if (!cwd) {
+    console.error("[harness] projectId non résolu : cwd vide (aucun repli sur le nom de dossier)");
+    return null;
+  }
   // 1. Pont global (même process que le backend) — prioritaire.
   try {
     const bridge = (globalThis as any).__piWebResolveProjectIdByCwd__;
@@ -597,16 +604,25 @@ async function resolveProjectId(cwd: string): Promise<string> {
     const timeout = setTimeout(() => controller.abort(), 2000);
     const res = await fetch(`${PI_WEB_URL}/api/projects`, { signal: controller.signal });
     clearTimeout(timeout);
-    if (!res.ok) return fallback;
-
-    const projects = await res.json();
-    const project = Array.isArray(projects)
-      ? projects.find((p: any) => p.cwd === cwd)
-      : null;
-    return project?.id || fallback;
-  } catch {
-    return fallback;
-  }
+    if (res.ok) {
+      const projects = await res.json();
+      const matches = Array.isArray(projects)
+        ? projects.filter((p: any) => p && p.cwd === cwd).map((p: any) => p.id)
+        : [];
+      const unique = matches.filter((id: any, i: number) => typeof id === "string" && id && matches.indexOf(id) === i);
+      if (unique.length === 1) return unique[0];
+      if (unique.length > 1) {
+        console.error(
+          `[harness] projectId non résolu : cwd ambigu « ${cwd} » (${unique.length} projets : ${unique.join(", ")}) — aucun choix arbitraire`,
+        );
+        return null;
+      }
+    }
+  } catch {}
+  console.error(
+    `[harness] projectId non résolu pour cwd="${cwd}" (pont __piWebResolveProjectIdByCwd__ absent/sans correspondance, /api/projects sans correspondance) — aucun repli sur le nom de dossier`,
+  );
+  return null;
 }
 
 /**
@@ -620,6 +636,7 @@ async function resolveRoutingDecision(
 ): Promise<{ function?: string; modelId?: string; thinkingLevel?: string } | null> {
   try {
     const projectId = await resolveProjectId(cwd);
+    if (!projectId) return null;
     const url = new URL(`${PI_WEB_URL}/api/routing/decision`);
     url.searchParams.set("projectId", projectId);
     url.searchParams.set("request", request);
@@ -1062,6 +1079,11 @@ export default function (pi: ExtensionAPI) {
             : await resolveProjectId(cwd);
       } catch {
         subagentProjectId = null;
+      }
+      if (!subagentProjectId) {
+        console.error(
+          `[harness] délégation ${delegateRunId} : projectId NON résolu pour cwd="${cwd}" — les events de streaming de ce sous-agent ne seront routés vers aucun socket (refus explicite, aucun repli sur le nom de dossier)`,
+        );
       }
       // LOT 2 : projectId partagé avec le callback de réinjection (détaché).
       runProjectId = subagentProjectId;
@@ -2729,6 +2751,11 @@ export default function (pi: ExtensionAPI) {
     } catch {
       projectId = null;
     }
+    if (!projectId) {
+      console.error(
+        `[harness] projectId non résolu pour cwd="${cwd}" : la liste des runs n'est pas bornée au projet (refus de deviner)`,
+      );
+    }
     const handles = harnessRunRegistry
       .list()
       .filter((h) => !projectId || !h.projectId || h.projectId === projectId);
@@ -2953,6 +2980,17 @@ export default function (pi: ExtensionAPI) {
       try {
         const cwd = ctx?.cwd || process.cwd();
         const projectId = await resolveProjectId(cwd);
+        if (!projectId) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `❌ Note refusée : projectId introuvable pour cwd="${cwd}" (aucun carnet écrit — pas de repli sur le nom de dossier).`,
+              },
+            ],
+            details: {},
+          };
+        }
         const note = appendExplorationNote(projectId, {
           kind: typeof params?.kind === "string" ? params.kind : "fact",
           text: typeof params?.text === "string" ? params.text : "",
@@ -3010,6 +3048,17 @@ export default function (pi: ExtensionAPI) {
       try {
         const cwd = ctx?.cwd || process.cwd();
         const projectId = await resolveProjectId(cwd);
+        if (!projectId) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `❌ Lecture refusée : projectId introuvable pour cwd="${cwd}" (aucun carnet lu — pas de repli sur le nom de dossier).`,
+              },
+            ],
+            details: {},
+          };
+        }
         const query = typeof params?.query === "string" ? params.query : "";
         const limit = typeof params?.limit === "number" ? params.limit : undefined;
         const notes = query
