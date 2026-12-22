@@ -524,7 +524,12 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   useEffect(() => {
     const unsub = on("pi_history", (msg: any) => {
       const pid = msg.projectId;
-      if (!pid || !msg.messages || !Array.isArray(msg.messages) || msg.messages.length === 0) return;
+      if (!pid || !msg.messages || !Array.isArray(msg.messages)) return;
+      // Historique VIDE : ce n'est PAS « rien à dire », c'est une VÉRITÉ du
+      // backend (« ce projet n'a aucun message » — sendPiHistory est appelé
+      // aussi pour une session vierge). Traité plus bas : le cache local ne
+      // doit plus gagner contre elle (purge des entrées polluées).
+      const historyEmpty = msg.messages.length === 0;
       // BUG-21 fix: ignorer le pi_history qui arrive juste après un /new ou /clear
       // (fenêtre de 10 s : au-delà, c'est une resync légitime — reconnect,
       // changement de projet — qui ne doit PAS être avalée, sinon l'UI reste
@@ -558,9 +563,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       const streamingMsgs = existing.filter(m => m._streaming);
 
       // needsHistory (filet de secours, régression 6210d1c) : un pi_history
-      // NON VIDE appliqué (ou au moins reçu non avalé) marque le projet comme
+      // appliqué (ou au moins reçu non avalé — VIDE compris : le backend a
+      // répondu, il ne faut pas le re-solliciter) marque le projet comme
       // « historique reçu » → les prompts suivants ne porteront plus le
       // marqueur : l'historique n'est renvoyé par le backend qu'UNE fois.
+      // Effet de bord voulu : la restauration asynchrone du cache local teste
+      // ce Set → un pi_history VIDE arrivé avant la lecture du cache empêche
+      // le snapshot local de s'afficher (et de se ré-écrire).
       historyReceivedRef.current.add(pid);
 
       // Chargement par lots : mémoriser le curseur serveur joint au payload
@@ -581,6 +590,51 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
         setServerHistoryMeta(meta);
         serverHistoryMetaRef.current = meta;
       };
+
+      // ── Historique VIDE : le cache local ne gagne plus (purge du poison) ──
+      // Incident 2026-12-22 : un fil d'un AUTRE projet, resté dans le cache
+      // local (écrit avant le correctif de routage), s'affichait encore — et
+      // ne s'expirait jamais, la garde de 24 h se recalculant sur le message le
+      // plus récent (donc « frais » dès qu'on écrit). Ici le backend affirme
+      // qu'il n'y a AUCUN message : on jette l'affichage local et on
+      // SUPPRIME l'entrée de cache (saveChatCache(pid, []) retire
+      // l'enregistrement).
+      // ⚠️ On ne tue pas un message LÉGITIME en vol :
+      //   - bulle user non confirmée : mêmes bornes que la resync normale
+      //     (findPendingUserMessages avec un historique vide → 15 s de fenêtre
+      //     courte, `clientMsgId` exigé au-delà, 5 min d'âge maximum) ;
+      //   - `_streaming` encore VIVANT (< STALE_STREAMING_MS) : en cours de
+      //     stream, le SDK ne l'a pas encore commité (donc absent de
+      //     l'historique, vide compris). Un `_streaming` PÉRIMÉ (message_end
+      //     manqué) n'est PAS conservé : le backend dit qu'il n'a rien.
+      if (historyEmpty) {
+        const nowTs = Date.now();
+        const keptPending = findPendingUserMessages(existing, [], nowTs, undefined, { windowFrom: 0 });
+        const liveStreaming = streamingMsgs.filter((s) => {
+          const ts = typeof s.timestamp === "number" && Number.isFinite(s.timestamp) ? s.timestamp : null;
+          return ts !== null && nowTs - ts <= STALE_STREAMING_MS;
+        });
+        const keptEmpty = [...mergeHistoryWithPending([], keptPending), ...liveStreaming];
+        chatHistory.saveMessagesFor(keptEmpty, pid);
+        // kept=[] → suppression de l'entrée ; sinon remplacement par le seul
+        // contenu légitime (le poison ne survit pas à l'écriture).
+        if (!localCacheDisabledRef.current) void writeThreadCache(pid, keptEmpty);
+        if (pid === currentProjectIdRef.current) {
+          setMessages(keptEmpty);
+          setLocalCacheOnly(false);
+          if (streamingMsgs.length > 0) {
+            const lastStreaming = [...liveStreaming].reverse().find((m) => m.role === "assistant");
+            currentAssistantIdRef.current = lastStreaming ? lastStreaming.id : null;
+            chatHistory.setAssistantIdFor(pid, currentAssistantIdRef.current);
+          }
+        }
+        if (existing.length > 0) {
+          // (fix silence) aucune décision d'affichage n'est prise en cachette.
+          console.warn(`[history] pi_history VIDE pour ${pid} : ${existing.length} message(s) affiché(s) écarté(s) (cache local périmé / autre projet), ${keptEmpty.length} conservé(s) en vol`);
+        }
+        applyHistoryWindowMeta(msg);
+        return;
+      }
 
       // ── (fix trou d'historique) L'historique reçu est TOUJOURS appliqué ──
       // Avant : dès qu'un message local portait `_streaming`, on n'appliquait le

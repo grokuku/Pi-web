@@ -61,11 +61,19 @@ describe("persistance (lecture après écriture)", () => {
     expect(reloaded!.messages.map((m) => m.id)).toEqual(["m-0", "m-1"]);
   });
 
-  it("lit l'ANCIEN format (tableau nu) écrit par les versions précédentes", async () => {
+  it("une entrée SANS la version courante est IGNORÉE puis EFFACÉE (purge des caches pollués)", async () => {
+    // Format d'une version antérieure (tableau nu), enveloppe `v: 2`, et
+    // enregistrement sans champ de version : aucun ne doit être servi.
     localStorage.setItem(legacyKeyFor("old"), JSON.stringify([msg(NOW - 1000, 0)]));
+    localStorage.setItem(legacyKeyFor("v2"), JSON.stringify({ v: 2, savedAt: NOW, messages: [msg(NOW - 1000, 0)] }));
+    localStorage.setItem(legacyKeyFor("nov"), JSON.stringify({ savedAt: NOW, messages: [msg(NOW - 1000, 0)] }));
     const store = createLocalStorageChatCacheStore(localStorage);
-    const snap = await loadChatCache("old", { store, now: NOW });
-    expect(snap?.messages).toHaveLength(1);
+
+    for (const pid of ["old", "v2", "nov"]) {
+      expect(await loadChatCache(pid, { store, now: NOW })).toBeNull();
+      // … et l'entrée périmée est retirée du stockage (pas de relecture à chaque chargement).
+      expect(localStorage.getItem(legacyKeyFor(pid))).toBeNull();
+    }
   });
 
   it("snapshot de plus de 24 h → présent mais PAS frais (jamais affiché comme état courant)", async () => {
@@ -231,7 +239,7 @@ describe("adaptateur IndexedDB (contrat)", () => {
         req.onsuccess?.();
       });
       return req;
-    } } as unknown as IDBFactory;
+    }, __data: data } as unknown as IDBFactory & { __data: Map<string, Map<string, any>> };
   }
 
   it("écrit puis relit un fil dans IndexedDB (une clé par projet)", async () => {
@@ -243,5 +251,21 @@ describe("adaptateur IndexedDB (contrat)", () => {
     const usage = await chatCacheUsage({ store });
     expect(usage.backend).toBe("indexeddb");
     expect(usage.entries).toHaveLength(1);
+  });
+
+  it("IndexedDB : un enregistrement sans la version courante est ignoré puis effacé", async () => {
+    const factory = fakeIndexedDb() as unknown as IDBFactory & { __data: Map<string, Map<string, any>> };
+    const store = createIndexedDbChatCacheStore(factory);
+    await saveChatCache("p1", [msg(NOW, 0)], { store, now: NOW });
+
+    // L'enregistrement tel qu'écrit par une version antérieure (pas de `v`).
+    const threads = factory.__data.get("threads")!;
+    const meta = factory.__data.get("meta")!;
+    delete threads.get("p1").v;
+    delete meta.get("p1").v;
+
+    expect(await loadChatCache("p1", { store, now: NOW })).toBeNull();
+    expect(threads.has("p1")).toBe(false); // purgé au passage
+    expect(await chatCacheUsage({ store })).toMatchObject({ entries: [] });
   });
 });

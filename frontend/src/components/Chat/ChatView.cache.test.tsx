@@ -9,7 +9,7 @@
 // (Aucun réglage d'interface : le cache est toujours actif, avec des valeurs
 // fixées dans utils/chat-local-cache.ts.)
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../i18n";
 import { ChatView } from "./ChatView";
 import { createLocalStorageChatCacheStore } from "../../utils/chat-cache-store";
@@ -76,6 +76,7 @@ beforeEach(() => {
     dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     unobserve() {}
@@ -137,5 +138,39 @@ describe("ChatView — cache local du fil", () => {
     handlers.clear();
     renderChat();
     expect(await screen.findByText("à retenir")).toBeTruthy();
+  }, 5000);
+
+  it("pi_history VIDE ⇒ le fil peint depuis le cache est vidé et l'entrée de cache supprimée", async () => {
+    // Poison type : messages d'un autre projet, vieux d'une heure (hors de la
+    // fenêtre « en vol ») mais encore dans la garde des 24 h → affichés.
+    await seedCache([cachedMessage(Date.now() - 3_600_000, "fil d'un autre projet", "poison-1")]);
+    renderChat();
+
+    expect(await screen.findByText("fil d'un autre projet")).toBeTruthy();
+    expect(localStorage.getItem("pi-web-chat-p1")).not.toBeNull();
+
+    // Le backend répond : ce projet n'a AUCUN message → le cache local perd.
+    await act(async () => {
+      handlers.get("pi_history")?.({ projectId: "p1", messages: [] });
+    });
+
+    await waitFor(() => expect(screen.queryByText("fil d'un autre projet")).toBeNull());
+    expect(screen.queryByText(/Displaying from local cache/)).toBeNull();
+    await waitFor(() => expect(localStorage.getItem("pi-web-chat-p1")).toBeNull());
+  }, 5000);
+
+  it("pi_history VIDE pendant un envoi optimiste ⇒ la bulle en vol n'est pas effacée", async () => {
+    renderChat();
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "question en vol" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    expect(screen.getByText("question en vol")).toBeTruthy();
+
+    await act(async () => {
+      handlers.get("pi_history")?.({ projectId: "p1", messages: [] });
+    });
+
+    // La bulle optimiste (clientMsgId, non confirmée) survit à l'historique vide.
+    expect(screen.getByText("question en vol")).toBeTruthy();
   }, 5000);
 });

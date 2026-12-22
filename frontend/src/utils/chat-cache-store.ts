@@ -18,6 +18,21 @@ import type { DisplayMessage } from "../types";
 /** Préfixe historique des snapshots localStorage (`pi-web-chat-<projectId>`). */
 export const CHAT_CACHE_LEGACY_KEY_PREFIX = "pi-web-chat-";
 
+/**
+ * VERSION DU FORMAT d'une entrée de cache (snapshot du fil).
+ *
+ * Toute entrée dont la version diffère de celle-ci est IGNORÉE (et effacée à
+ * la première lecture) : c'est la seule façon de purger d'un coup un cache
+ * local dont la sémantique a changé entre deux versions de l'app — cas réel :
+ * une entrée polluée par un fil d'un AUTRE projet (fuite d'avant le correctif
+ * de routage), qui se ré-affichait indéfiniment parce que la garde de fraîcheur
+ * se recalcule sur le message le plus récent (donc « frais » dès qu'on écrit).
+ *
+ * HISTORIQUE : 1/2 = formats antérieurs (tableau nu, puis enveloppe `v: 2`).
+ * 3 = entrées versionnées + purge des entrées sans version.
+ */
+export const CHAT_CACHE_VERSION = 3;
+
 export type ChatCacheBackendKind = "indexeddb" | "localstorage";
 
 /** Entrée de cache telle que lue (messages déjà désérialisés). */
@@ -52,9 +67,9 @@ export function legacyKeyFor(projectId: string): string {
 
 // ── Adaptateur localStorage ────────────────────────────────────────────────
 
-/** Enveloppe écrite sous `pi-web-chat-<projectId>` (v2). */
+/** Enveloppe écrite sous `pi-web-chat-<projectId>`. */
 interface LocalCacheEnvelope {
-  v: 2;
+  v: number;
   savedAt: number;
   bytes?: number;
   truncated?: boolean;
@@ -71,8 +86,12 @@ export interface WebStorageLike {
 }
 
 /**
- * Adaptateur localStorage. Lit AUSSI le format historique (tableau nu) pour ne
- * pas jeter les snapshots déjà présents chez l'utilisateur.
+ * Adaptateur localStorage.
+ *
+ * Ne lit QUE les entrées à la version courante : un snapshot d'une version
+ * antérieure (tableau nu, enveloppe `v: 2`, ou tout enregistrement sans `v`)
+ * est ignoré puis EFFACÉ — c'est la purge des caches pollués d'une version
+ * précédente (cf. CHAT_CACHE_VERSION).
  */
 export function createLocalStorageChatCacheStore(storage: WebStorageLike = localStorage): ChatCacheStore {
   return {
@@ -81,12 +100,17 @@ export function createLocalStorageChatCacheStore(storage: WebStorageLike = local
       const raw = storage.getItem(legacyKeyFor(projectId));
       if (!raw) return null;
       const parsed = parseEnvelope(raw);
-      if (!parsed) return null;
+      if (!parsed) {
+        // Entrée d'une version antérieure (ou corrompue) : elle n'a plus de
+        // sens, on la retire pour ne pas la relire à chaque chargement.
+        try { storage.removeItem(legacyKeyFor(projectId)); } catch { /* ignore */ }
+        return null;
+      }
       return { projectId, savedAt: parsed.savedAt, bytes: parsed.bytes ?? raw.length * 2, messages: parsed.messages, truncated: parsed.truncated };
     },
     async write(entry) {
       const envelope: LocalCacheEnvelope = {
-        v: 2,
+        v: CHAT_CACHE_VERSION,
         savedAt: entry.savedAt,
         bytes: entry.bytes,
         truncated: entry.truncated,
@@ -131,29 +155,27 @@ function listLocalKeys(storage: WebStorageLike): string[] {
   return keys;
 }
 
-/** Parse l'enveloppe v2 OU l'ancien format (tableau nu de messages). */
+/**
+ * Parse l'enveloppe de la version COURANTE uniquement.
+ *
+ * Tout le reste (tableau nu des versions 1, enveloppe `v: 2`, enregistrement
+ * sans `v`, JSON invalide) → null : l'entrée est ignorée puis effacée par
+ * l'appelant. Aucune rétro-compatibilité de FORMAT n'est voulue : un snapshot
+ * dont on ne sait pas quelle version l'a produit n'est pas une source fiable.
+ */
 function parseEnvelope(raw: string): { messages: DisplayMessage[]; savedAt: number; bytes?: number; truncated?: boolean } | null {
   try {
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      // Ancien format : pas d'horodatage propre, celui du dernier message sert
-      // de date d'écriture (comportement historique de parseChatCacheSnapshot).
-      const stamps = parsed
-        .map((m: any) => m?.timestamp)
-        .filter((t: unknown): t is number => typeof t === "number" && Number.isFinite(t));
-      const savedAt = stamps.length > 0 ? Math.max(...stamps) : 0;
-      return { messages: parsed as DisplayMessage[], savedAt: savedAt || Date.now(), bytes: raw.length * 2 };
-    }
-    if (parsed && typeof parsed === "object" && Array.isArray((parsed as LocalCacheEnvelope).messages)) {
-      const env = parsed as LocalCacheEnvelope;
-      return {
-        messages: env.messages,
-        savedAt: typeof env.savedAt === "number" && Number.isFinite(env.savedAt) ? env.savedAt : Date.now(),
-        bytes: typeof env.bytes === "number" ? env.bytes : raw.length * 2,
-        truncated: env.truncated,
-      };
-    }
-    return null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const env = parsed as LocalCacheEnvelope;
+    if ((env as { v?: unknown }).v !== CHAT_CACHE_VERSION) return null;
+    if (!Array.isArray(env.messages)) return null;
+    return {
+      messages: env.messages,
+      savedAt: typeof env.savedAt === "number" && Number.isFinite(env.savedAt) ? env.savedAt : Date.now(),
+      bytes: typeof env.bytes === "number" ? env.bytes : raw.length * 2,
+      truncated: env.truncated,
+    };
   } catch {
     return null;
   }
@@ -169,10 +191,17 @@ const IDB_META = "meta";
 /** Enregistrement `threads` : messages sérialisés (une clé par projet). */
 interface IdbThreadRecord {
   projectId: string;
+  /** Version du format (cf. CHAT_CACHE_VERSION) — absente = entrée à purger. */
+  v?: number;
   savedAt: number;
   bytes: number;
   truncated?: boolean;
   raw: string;
+}
+
+/** Métadonnées `meta` : listing léger (version comprise). */
+interface IdbMetaRecord extends ChatCacheMeta {
+  v?: number;
 }
 
 function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
@@ -217,6 +246,18 @@ export function createIndexedDbChatCacheStore(factory: IDBFactory = indexedDB): 
     return dbPromise;
   };
 
+  // Suppression au mieux (purge d'une entrée d'une version antérieure) : une
+  // erreur ici ne doit JAMAIS empêcher la lecture de répondre « rien ».
+  const dropQuietly = async (projectId: string): Promise<void> => {
+    try {
+      const database = await db();
+      const tx = database.transaction([IDB_THREADS, IDB_META], "readwrite");
+      tx.objectStore(IDB_THREADS).delete(projectId);
+      tx.objectStore(IDB_META).delete(projectId);
+      await txDone(tx);
+    } catch { /* purge best-effort */ }
+  };
+
   return {
     kind: "indexeddb",
     async read(projectId) {
@@ -226,6 +267,11 @@ export function createIndexedDbChatCacheStore(factory: IDBFactory = indexedDB): 
         tx.objectStore(IDB_THREADS).get(projectId) as IDBRequest<IdbThreadRecord | undefined>
       );
       if (!rec || typeof rec.raw !== "string") return null;
+      if (rec.v !== CHAT_CACHE_VERSION) {
+        // Entrée d'une version antérieure (ou sans version) : jetée + effacée.
+        await dropQuietly(projectId);
+        return null;
+      }
       try {
         const messages = JSON.parse(rec.raw) as DisplayMessage[];
         if (!Array.isArray(messages) || messages.length === 0) return null;
@@ -239,6 +285,7 @@ export function createIndexedDbChatCacheStore(factory: IDBFactory = indexedDB): 
       const raw = JSON.stringify(entry.messages);
       const rec: IdbThreadRecord = {
         projectId: entry.projectId,
+        v: CHAT_CACHE_VERSION,
         savedAt: entry.savedAt,
         bytes: entry.bytes,
         truncated: entry.truncated,
@@ -246,7 +293,8 @@ export function createIndexedDbChatCacheStore(factory: IDBFactory = indexedDB): 
       };
       const tx = database.transaction([IDB_THREADS, IDB_META], "readwrite");
       tx.objectStore(IDB_THREADS).put(rec);
-      tx.objectStore(IDB_META).put({ projectId: entry.projectId, bytes: entry.bytes, savedAt: entry.savedAt });
+      const meta: IdbMetaRecord = { projectId: entry.projectId, v: CHAT_CACHE_VERSION, bytes: entry.bytes, savedAt: entry.savedAt };
+      tx.objectStore(IDB_META).put(meta);
       await txDone(tx);
     },
     async remove(projectId) {
@@ -266,10 +314,14 @@ export function createIndexedDbChatCacheStore(factory: IDBFactory = indexedDB): 
     async list() {
       const database = await db();
       const tx = database.transaction(IDB_META, "readonly");
-      const rows = await requestAsPromise<ChatCacheMeta[]>(
-        tx.objectStore(IDB_META).getAll() as IDBRequest<ChatCacheMeta[]>
+      const rows = await requestAsPromise<IdbMetaRecord[]>(
+        tx.objectStore(IDB_META).getAll() as IDBRequest<IdbMetaRecord[]>
       );
-      return (rows || []).map((r) => ({ projectId: r.projectId, bytes: r.bytes ?? 0, savedAt: r.savedAt ?? 0 }));
+      // Les entrées d'une version antérieure ne comptent ni dans le budget ni
+      // dans le listing : elles sont purgées à leur première lecture.
+      return (rows || [])
+        .filter((r) => r.v === CHAT_CACHE_VERSION)
+        .map((r) => ({ projectId: r.projectId, bytes: r.bytes ?? 0, savedAt: r.savedAt ?? 0 }));
     },
   };
 }
