@@ -828,12 +828,24 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   // projet concerné (Set<projectId> par socket). On s'abonne donc au projet
   // actif : à l'ouverture (via la file d'attente si la socket n'est pas encore
   // ouverte), à chaque changement de projet, et à chaque reconnexion
-  // (_ws_reconnect). On ne se désabonne PAS des projets précédents : le store
-  // chatHistory continue de recevoir les events des projets en arrière-plan
-  // (fix « stale UI after project switch »).
+  // (_ws_reconnect).
+  //
+  // ⚠️ ① ÉTANCHÉITÉ : on se DÉSABONNE du projet QUITTÉ (cleanup de l'effet).
+  // Avant, la socket restait abonnée à TOUS les projets visités (le backend
+  // gère pourtant `unsubscribe`, index.ts) : l'étanchéité ne tenait plus qu'aux
+  // gardes `currentProjectIdRef` côté client, et le serveur continuait à
+  // pousser les events d'un projet dont ce client n'affichait plus rien. Le
+  // cleanup s'exécute AVANT l'effet du nouveau projet → ordre garanti
+  // unsubscribe(quitté) puis subscribe(nouveau). Conséquence assumée : le fil
+  // d'un projet quitté n'est plus mis à jour en arrière-plan ; à son retour, la
+  // resync pi_history (répondue par le backend sur CE socket, sans abonnement)
+  // rétablit l'état, puis l'abonnement reprend le flux live.
   useEffect(() => {
     if (!projectId) return;
     send({ type: "subscribe", projectId });
+    return () => {
+      send({ type: "unsubscribe", projectId });
+    };
   }, [projectId, send]);
 
   useEffect(() => {
@@ -1261,7 +1273,11 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   // ── Commands ──
   useEffect(() => {
     const unsub = on("pi_command_result", (msg: any) => {
-      if (msg.projectId && msg.projectId !== projectId) return;
+      // (① étanchéité) projet AFFICHÉ lu dans la ref synchrone : la fermeture
+      // de cet effet peut être en retard d'un render sur le nouveau projet (un
+      // résultat de commande du projet quitté s'écrirait sinon dans le fil
+      // affiché).
+      if (msg.projectId && msg.projectId !== currentProjectIdRef.current) return;
       if (msg.result) setMessages(prev => [...prev, { id:`cmd-${Date.now()}`, role:"user", content:msg.result, thinking:"", toolCalls:[], timestamp:Date.now(), customType:"pi_command", display:true }]);
       if (msg.command === "clear" || msg.command === "new") {
         setMessages([]);
@@ -1278,7 +1294,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   // message utilisateur et ne doit ni fausser l'historique ni être affiché deux fois.
   useEffect(() => {
     const unsub = on("error", (msg: any) => {
-      if (msg.projectId && msg.projectId !== projectId) return;
+      // (① étanchéité) projet AFFICHÉ lu dans la ref synchrone (cf. commentaire
+      // de `pi_command_result`) : l'erreur d'un autre projet ne s'affiche pas.
+      if (msg.projectId && msg.projectId !== currentProjectIdRef.current) return;
       const text = typeof msg.error === "string" ? msg.error : t('chat.serverError');
       setError(text);
     });

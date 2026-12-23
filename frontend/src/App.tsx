@@ -32,6 +32,7 @@ import { mergeServerSessionState, clientTimeZone, fetchProjectSession } from "./
 import { applyContextUsage, EMPTY_CONTEXT_STATS, type ContextStats } from "./utils/context-usage";
 import { readPersistedSidebarWidth, readPersistedZoom } from "./utils/persisted-layout";
 import { useHasActiveSubAgentRun } from "./stores/subagentRuns";
+import { parseProjectActivityEvent, parseActivitySnapshot } from "./stores/projectActivity";
 
 // ── Error boundary to prevent white/dark screen of death ──
 class ErrorBoundary extends Component<{children: ReactNode}, {hasError: boolean; error: string}> {
@@ -64,6 +65,11 @@ interface ProjectSessionState {
   stats: ContextStats | null;
   activity: Activity | null;  // activité en cours (StatusBar), dérivée des pi_event
   lastEventAt: number;  // timestamp of last pi_event received (0 = never)
+  // Canal STATUT serveur (`project_activity`, cf. stores/projectActivity.ts) :
+  // true = le serveur voit un run en cours pour ce projet, false = il n'en voit
+  // aucun, undefined = pas encore reçu. Seule source EXACTE pour un projet
+  // qu'on ne regarde plus (il ne reçoit plus ses pi_event depuis l'unsubscribe).
+  serverActive?: boolean;
 }
 
 function App() {
@@ -707,6 +713,28 @@ function App() {
     const unsubError = on("error", (msg: any) => {
       console.error("[WS Error]", msg.error);
     });
+
+    // ── Canal STATUT « activité par projet » ──
+    // Frame minimale {type:"project_activity", projectId, active} — AUCUN
+    // contenu : elle ne touche jamais au fil de chat, seulement à l'état
+    // d'activité du projet (le point qui pulse dans le sélecteur de projets).
+    // Le projet affiché garde son flux pi_event ; pour ceux qu'on ne regarde
+    // plus, c'est ce canal qui fait foi → le point s'éteint dès la fin du run.
+    const unsubActivity = on("project_activity", (msg: any) => {
+      const update = parseProjectActivityEvent(msg);
+      if (!update) return;
+      const state = getProjectSession(update.projectId);
+      const changed =
+        state.serverActive !== update.active ||
+        (!update.active && (state.isStreaming || state.activity !== null));
+      if (!changed) return;
+      updateProjectSession(
+        update.projectId,
+        update.active
+          ? { serverActive: true }
+          : { serverActive: false, isStreaming: false, activity: null }
+      );
+    });
     const unsubHistory = on("pi_history", (msg: any) => {
       if (msg.messages && msg.messages.length > 0) {
         console.log(`[Pi] Restored ${msg.messages.length} messages for project ${msg.projectId}`);
@@ -746,6 +774,23 @@ function App() {
           setActiveMode(info.activeMode);
         }
       }
+      // Instantané du canal STATUT : pendant une coupure WS, des fins de run
+      // n'ont pas été reçues → un projet quitté pouvait rester « actif » à
+      // vie. On réaligne TOUS les projets connus sur l'état serveur.
+      const snapshot = parseActivitySnapshot(msg.data?.projectActivity);
+      if (snapshot) {
+        for (const pid of new Set<string>([...projectSessionsRef.current.keys(), ...snapshot])) {
+          const active = snapshot.has(pid);
+          const state = getProjectSession(pid);
+          if (state.serverActive === active) continue;
+          updateProjectSession(
+            pid,
+            active
+              ? { serverActive: true }
+              : { serverActive: false, isStreaming: false, activity: null }
+          );
+        }
+      }
     });
 
     return () => {
@@ -754,6 +799,7 @@ function App() {
       unsubHistory();
       unsubStarted();
       unsubConnected();
+      unsubActivity();
     };
   }, [on, getProjectSession, updateProjectSession, presentPreview]);
 

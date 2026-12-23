@@ -27,6 +27,7 @@ import { recordUsage } from "../routes/usage.js";
 import { concurrencyManager, DEFAULT_LLM_PROVIDER } from "./concurrency.js";
 import { StreamSilenceDetector, hardTimeoutMessage, streamSilenceMessage } from "./stream-silence.js";
 import { warnIfThinkingOnlyTruncatedTurn } from "./response-guard.js";
+import { observeActivityEvent, clearProjectActivity } from "./project-activity.js";
 import { buildProviderFailureLog, buildRetryLog, type LlmLogEntry } from "./provider-retry-log.js";
 import { getVisionModelInfo, describeImageWithVisionModel, sanitizeErrorText } from "../routes/attachments.js";
 import { createDesignTools } from "./design-tools.js";
@@ -392,6 +393,12 @@ function flushDeltaBuffer(projectId: string): void {
 // emitToSubscribers (qui fusionne les deltas par type — inadapté aux events
 // structurés hétérogènes). Le comportement existant est inchangé.
 export function rawEmitToSubscribers(event: AgentSessionEvent, projectId: string) {
+  // Canal « activité par projet » : l'état actif/inactif est suivi ICI, point
+  // de passage UNIQUE de tous les events (session principale ET enveloppes
+  // sous-agent via le pont globalThis) — donc indépendamment de l'abonnement
+  // des sockets. N'émet qu'une frame minimale {projectId, active} (cf.
+  // project-activity.ts) : aucun contenu d'event n'est transmis.
+  observeActivityEvent(event, projectId);
   // Garde-fou « réponse vide » : avertit (log) quand un tour assistant terminé
   // n'a produit QUE de la réflexion, tronquée par le budget (cause racine PEH).
   // Pur log — aucune émission ni reprompt (pas de double facturation).
@@ -1505,6 +1512,8 @@ export async function sendPrompt(
           // La session est jetée juste après : plus besoin de vider ses messages.
           // Remove from map so createPiSession won't reuse it
           stopStreamingHeartbeat(projectId);
+          // Session jetée : plus aucun run à signaler comme actif (canal statut).
+          clearProjectActivity(projectId);
           sessionsByProject.delete(projectId);
           activeToolCalls.forEach((_, key) => {
             if (key.endsWith(`:${projectId}`)) activeToolCalls.delete(key);
@@ -1780,34 +1789,37 @@ export async function steerPrompt(
     data: img.data,
     mimeType: img.mimeType,
   }));
+  // ── Garde « session RÉELLEMENT en streaming ? » (BUG-69, incident 2026-12-23) ──
+  // `steer()` est JETÉ EN SILENCE par le SDK quand la session est idle — mais
+  // l'horodatage injecté juste avant (`injectDateContext`) RESTAIT persisté :
+  // le modèle voyait un message user réduit à « [horodatage] … » (les
+  // « messages sans contenu »). Un client qui croit à tort la session en
+  // streaming (état pollué par les events d'un AUTRE projet) suffisait.
+  // La garde existait déjà pour le seul mode HARNESS ; elle est ici GÉNÉRALISÉE
+  // (tous modes) et placée AVANT toute injection (aucun `custom_message`
+  // orphelin possible). Critère = source de vérité SDK : `isSessionStreaming`.
+  // Idle ⇒ prompt() COMPLET (le chemin normal), même schéma que la branche
+  // harness de sendPrompt : withLLMSlot seul, AUCUN timeout de session — un tour
+  // lancé depuis l'idle peut déléguer et dépasser 5 min (cf. P1).
+  if (!isSessionStreaming(projectId)) {
+    console.warn(`[steer] session idle (mode ${state.activeMode}) — steer perdu par le SDK, on fait un prompt complet`);
+    const options: any = {};
+    if (imageContent && imageContent.length > 0) options.images = imageContent;
+    // Contexte temporel : injecté APRÈS le choix du chemin (ici : avant le prompt).
+    await injectDateContext(state.session, timeZone);
+    await withLLMSlot(
+      state.session.model?.provider,
+      projectId,
+      state.activeMode === "harness" ? "steer(harness)" : "steer(idle)",
+      () => withClientMsgId(projectId, clientMsgId, () => state.session!.prompt(message, options)),
+    );
+    return;
+  }
   // Mode HARNESS (v3) : l'orchestrator délègue à une fonction de routage (tool delegate).
   // Un steer est injecté par le SDK après la délégation en cours — PAS de timeout
   // abortif ici, sinon on tue la fonction en cours (BUG-67). Les fonctions ont leur propre timeout.
+  // (Ici la session est forcément EN STREAMING : le cas idle est traité ci-dessus.)
   if (state.activeMode === "harness") {
-    // BUG-69/72 : même garde qu'en sendPrompt — si l'agent est idle côté SDK,
-    // steer() perdrait le message silencieusement. On fait un prompt complet.
-    // P1 (délégations coupées) : PAS de timeout de session ici. Un prompt lancé
-    // depuis l'idle n'est PAS « hors délégation » — il démarre un tour qui PEUT
-    // déléguer, et une délégation dépasse légitimement 5 min. Le timeout de
-    // session de 5 min tuait donc l'orchestrator en pleine délégation.
-    // En mode harness, le contrôle du temps est assuré par l'extension :
-    // inactivité 5 min PAR SOUS-AGENT + plafond global 30 min. Un timeout au
-    // niveau de l'orchestrateur ne peut que tuer une délégation légitime.
-    // Même schéma que la branche harness de sendPrompt : withLLMSlot seul.
-    if (!isSessionStreaming(projectId)) {
-      console.log("[steer] Harness: agent idle — steer perdu, on fait un prompt complet (sans timeout de session)");
-      const options: any = {};
-      if (imageContent && imageContent.length > 0) options.images = imageContent;
-      // Contexte temporel : session idle → repère ajouté avant le prompt complet.
-      await injectDateContext(state.session, timeZone);
-      await withLLMSlot(
-        state.session.model?.provider,
-        projectId,
-        "steer(harness)",
-        () => withClientMsgId(projectId, clientMsgId, () => state.session!.prompt(message, options)),
-      );
-      return;
-    }
     console.log("[steer] Harness mode — no abort timeout (function in progress)");
     // Contexte temporel : repère dans la file de steer juste avant le message.
     await injectDateContext(state.session, timeZone);
@@ -1926,9 +1938,32 @@ export async function setThinkingLevel(level: string, projectId?: string): Promi
   return queued;
 }
 
+/**
+ * cwd d'une NOUVELLE session (`/new`, `/api/settings/session/new`).
+ *
+ * Ordre de résolution :
+ *   1. le cwd de la session en mémoire (état vivant, seule vérité du projet) ;
+ *   2. le cwd du PROJET (projects.json) — quand la session n'est pas encore
+ *      chargée : c'est le cas du correctif, `newSession` prenait jusqu'ici le
+ *      cwd du PROCESSUS (`process.cwd()` = /app), donc une session créée hors
+ *      du projet, orpheline au prochain resume ;
+ *   3. `process.cwd()` en dernier recours (projet inconnu/supprimé) — on ne
+ *      casse pas la création de session, mais on le TRACE.
+ */
+export function resolveNewSessionCwd(projectId: string): string {
+  const stateCwd = sessionsByProject.get(projectId)?.cwd;
+  if (typeof stateCwd === "string" && stateCwd.trim() !== "") return stateCwd;
+  const projectCwd = getProject(projectId)?.cwd;
+  if (typeof projectCwd === "string" && projectCwd.trim() !== "") return projectCwd;
+  console.warn(
+    `[PiSession] Aucun cwd de projet pour ${projectId} — repli sur process.cwd() (${process.cwd()})`
+  );
+  return process.cwd();
+}
+
 export async function newSession(projectId: string): Promise<void> {
   const state = sessionsByProject.get(projectId);
-  const cwd = state?.cwd || process.cwd();
+  const cwd = resolveNewSessionCwd(projectId);
 
   // Dispose existing session
   if (state?.session) {
@@ -1936,6 +1971,8 @@ export async function newSession(projectId: string): Promise<void> {
     if (state.unsubscribe) state.unsubscribe();
     await state.session.dispose();
     sessionsByProject.delete(projectId);
+    // Session jetée : plus aucun run à signaler comme actif (canal statut).
+    clearProjectActivity(projectId);
   }
 
   // Create brand new session (no resume)
@@ -2533,6 +2570,8 @@ export async function disposeSession(projectId: string): Promise<void> {
       console.warn(`[PiSession] Error disposing session for ${projectId}:`, e.message);
     }
     sessionsByProject.delete(projectId);
+    // Session jetée : plus aucun run à signaler comme actif (canal statut).
+    clearProjectActivity(projectId);
   }
 }
 
@@ -2544,6 +2583,7 @@ export async function disposeAllSessions(): Promise<void> {
   for (const [projectId, state] of sessionsByProject) {
     if (state.unsubscribe) state.unsubscribe();
     if (state.session) await state.session.dispose();
+    clearProjectActivity(projectId);
   }
   sessionsByProject.clear();
 }

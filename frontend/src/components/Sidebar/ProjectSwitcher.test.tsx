@@ -413,3 +413,84 @@ describe("ProjectSwitcher — indicateur de délégation des sous-agents", () =>
     expect(screen.queryByTitle(DELEGATION_TITLE)).toBeNull();
   });
 });
+
+// ── Canal STATUT serveur (`project_activity`) : le point d'activité reste EXACT
+// pour un projet qu'on ne regarde plus ────────────────────────────────────────
+// Depuis l'unsubscribe de départ de projet, un projet NON AFFICHÉ ne reçoit
+// plus ses pi_event : son état local se fige (« ça travaille ») alors que le
+// travail est fini — jusqu'à STUCK_RUN_TIMEOUT_MS (20 min). Le serveur diffuse
+// donc une frame de statut minimale, dont App.tsx tire `serverActive`.
+describe("ProjectSwitcher — canal statut serveur (serverActive)", () => {
+  beforeEach(() => {
+    localStorage.setItem("pi-web-language", "en");
+    resetSubagentRuns();
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetSubagentRuns();
+    localStorage.clear();
+  });
+
+  it("projet quitté dont le run est FINI (serverActive=false) : le point s'éteint malgré un état local figé", () => {
+    // État local figé : isStreaming=true ET délégation locale encore « running »
+    // (events de fin jamais reçus — socket désabonnée).
+    seedActiveSubAgentRun(holafLib.id);
+    const projectSessions = new Map<string, ProjectSessionInfo>([
+      [holafLib.id, { isStreaming: true, session: null, stats: null, lastEventAt: Date.now(), serverActive: false }],
+    ]);
+    renderSwitcher({ active: talky, projectSessions });
+    openSwitcher();
+    fireEvent.click(screen.getByTestId("switcher-hide-already-linked"));
+
+    const option = screen.getByRole("option", { name: "holaf-lib" });
+    expect(within(option).queryByTitle("Streaming")).toBeNull();
+    expect(within(option).queryByTitle(DELEGATION_TITLE)).toBeNull();
+  });
+
+  it("serverActive=true sans état local connu : le point pulsé s'allume quand même", () => {
+    const projectSessions = new Map<string, ProjectSessionInfo>([
+      [holafLib.id, { isStreaming: false, session: null, stats: null, lastEventAt: 0, serverActive: true }],
+    ]);
+    renderSwitcher({ active: talky, projectSessions });
+    openSwitcher();
+    fireEvent.click(screen.getByTestId("switcher-hide-already-linked"));
+
+    const option = screen.getByRole("option", { name: "holaf-lib" });
+    expect(within(option).getByTitle("Streaming")).toBeTruthy();
+  });
+
+  it("serverActive=true + état local déjà en streaming : UN seul point (pas de doublon)", () => {
+    const projectSessions = new Map<string, ProjectSessionInfo>([
+      [talky.id, { isStreaming: true, session: null, stats: null, lastEventAt: Date.now(), serverActive: true }],
+    ]);
+    renderSwitcher({ projectSessions });
+    openSwitcher();
+
+    const option = screen.getByRole("option", { name: /Talky/ });
+    expect(within(option).getAllByTitle("Streaming")).toHaveLength(1);
+  });
+
+  it("serverActive absent (undefined) : comportement purement local inchangé", () => {
+    const projectSessions = new Map<string, ProjectSessionInfo>([
+      [talky.id, { isStreaming: true, session: null, stats: null, lastEventAt: Date.now() }],
+    ]);
+    renderSwitcher({ projectSessions });
+    openSwitcher();
+
+    const option = screen.getByRole("option", { name: /Talky/ });
+    expect(within(option).getByTitle("Streaming")).toBeTruthy();
+  });
+
+  it("serverActive=false avec session connue : seul le point « session active » (non pulsé) demeure", () => {
+    const projectSessions = new Map<string, ProjectSessionInfo>([
+      [talky.id, { isStreaming: true, session: { sessionId: "s1" }, stats: null, lastEventAt: 0, serverActive: false }],
+    ]);
+    renderSwitcher({ projectSessions });
+    openSwitcher();
+
+    const option = screen.getByRole("option", { name: /Talky/ });
+    expect(within(option).queryByTitle("Streaming")).toBeNull();
+    expect(within(option).getByTitle("Session active")).toBeTruthy();
+  });
+});

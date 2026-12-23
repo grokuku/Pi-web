@@ -45,6 +45,12 @@ export interface ProjectSessionInfo {
   session: any;
   stats: any;
   lastEventAt: number;
+  // Canal STATUT serveur (`project_activity`, cf. stores/projectActivity.ts) :
+  // true = le serveur voit un run en cours, false = il n'en voit aucun,
+  // undefined = inconnu (aucune frame reçue). Seule source encore EXACTE pour
+  // un projet qu'on ne regarde plus : depuis l'`unsubscribe` de départ de
+  // projet, ses pi_event ne lui parviennent plus (état local figé).
+  serverActive?: boolean;
 }
 
 // Dots d'état d'un projet (même convention qu'avant la refonte) :
@@ -70,12 +76,22 @@ export interface ProjectSessionInfo {
 // n'allume PAS le placeholder pour un run d'un sous-projet (session distincte,
 // aucune activité de la conversation composite). Sans `projectId`, aucun
 // indicateur de délégation n'est lu (repli global du hook interdit ici).
+//
+// `serverActive` (canal STATUT serveur) : quand il vaut `false`, le projet ne
+// travaille PAS — le point s'éteint même si l'état local est resté « actif »
+// (projet quitté : ses pi_event ne lui arrivent plus depuis l'unsubscribe, sa
+// délégation terminée restait donc à pulser jusqu'à STUCK_RUN_TIMEOUT_MS, 20
+// min). Quand il vaut `true` sans que l'état local le sache, un point pulsé
+// s'allume (même signification que « diffusion en cours »). `undefined` =
+// inconnu → comportement purement local (inchangé).
 export function SessionDots({ state, projectId }: { state?: ProjectSessionInfo; projectId?: string }) {
   const { t } = useTranslation();
+  const serverActive = state?.serverActive;
+  const serverSaysActive = serverActive === true;
   const activeRunForProject = useHasActiveSubAgentRun(projectId);
-  const subAgentActive = !!projectId && activeRunForProject;
-  if (!state && !subAgentActive) return null;
-  const isStreaming = state?.isStreaming ?? false;
+  const subAgentActive = !!projectId && activeRunForProject && serverActive !== false;
+  if (!state && !subAgentActive && !serverSaysActive) return null;
+  const isStreaming = (state?.isStreaming ?? false) && serverActive !== false;
   const hasSession = !!state?.session;
   const streamingStalled = isStreaming && state?.lastEventAt
     ? Date.now() - state.lastEventAt > 60_000
@@ -83,13 +99,19 @@ export function SessionDots({ state, projectId }: { state?: ProjectSessionInfo; 
   // États du run principal, neutralisés quand une délégation travaille.
   const showStalled = !subAgentActive && isStreaming && streamingStalled;
   const showStreaming = !subAgentActive && isStreaming && !streamingStalled;
-  const showIdleSession = hasSession && !isStreaming && !subAgentActive;
+  // Travail signalé par le serveur mais ignoré de l'état local (projet non
+  // affiché) : un seul point pulsé, jamais deux pastilles empilées.
+  const showServerActive = !subAgentActive && !showStreaming && !showStalled && serverSaysActive;
+  const showIdleSession = hasSession && !isStreaming && !subAgentActive && !serverSaysActive;
   return (
     <>
       {subAgentActive && (
         <span className="pulse-dot w-1.5 h-1.5 rounded-full bg-hacker-accent shrink-0" title={t('activity.delegating')} />
       )}
       {showStreaming && (
+        <span className="pulse-dot w-1.5 h-1.5 rounded-full bg-hacker-accent shrink-0" title={t('sidebar.streaming')} />
+      )}
+      {showServerActive && (
         <span className="pulse-dot w-1.5 h-1.5 rounded-full bg-hacker-accent shrink-0" title={t('sidebar.streaming')} />
       )}
       {showStalled && (

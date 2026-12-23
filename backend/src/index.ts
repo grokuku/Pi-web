@@ -64,6 +64,9 @@ import { runMemoryMigration } from "./pi/memory-migration.js";
 // l'extension harness-orchestrator (pont globalThis) — arrêt CIBLÉ/GLOBAL des
 // sous-agents sans toucher à la session de l'orchestrateur.
 import { resolveHarnessRunRegistry } from "./pi/harness-run-registry.js";
+// Garde serveur des messages utilisateur (incident « messages sans contenu ») :
+// un `message` vide ou non-chaîne est refusé EXPLICITEMENT côté WS.
+import { validateUserMessage } from "./pi/message-validation.js";
 
 // ── Logger fichier (P0 observabilité 2/2) ──
 // Chaque erreur/crash est dupliqué dans .data/logs/ (persistant, lisible via
@@ -77,6 +80,7 @@ import {
   abortPi,
   getSession,
   getSessionInfo,
+  isSessionStreaming,
   disposeAllSessions,
   listSessions,
   newSession as newPiSession,
@@ -88,6 +92,11 @@ import {
   applyModeToSession,
   getActiveMode,
 } from "./pi/session.js";
+// Canal « activité par projet » (frame `project_activity`) : statut MINIMAL
+// (projectId + actif/inactif, aucun contenu), diffusé à TOUTES les sockets
+// SANS filtre d'abonnement — un projet qu'on ne regarde plus garde ainsi un
+// point d'activité exact (cf. pi/project-activity.ts).
+import { subscribeActivity, getActiveProjects } from "./pi/project-activity.js";
 import {
   createTerminal,
   writeToTerminal,
@@ -728,6 +737,16 @@ wss.on("connection", (ws: ExtendedWS) => {
     }
   });
 
+  // ── Canal STATUT « activité par projet » ──
+  // Volontairement NON filtré par `ws.subscribedProjects` : c'est tout l'objet
+  // du canal. La frame ne porte QUE { type, projectId, active } — aucune
+  // donnée de l'event Pi qui l'a déclenchée (cf. buildActivityFrame) : la
+  // diffuser à tous les sockets n'expose donc aucun contenu de conversation.
+  const unsubActivity = subscribeActivity((frame) => {
+    if (ws.readyState !== ws.OPEN) return;
+    ws.send(JSON.stringify(frame));
+  });
+
   // ── Subscribe to terminal events ──
   // (SEC-07) Un event de terminal n'est envoyé QUE si ce socket est abonné au
   // projet concerné (même modèle que les events Pi ci-dessus). Sans ce
@@ -759,6 +778,10 @@ wss.on("connection", (ws: ExtendedWS) => {
       type: "connected",
       data: {
         activeSessions,
+        // Instantané des projets en cours de travail (même canal que la frame
+        // `project_activity`) : un client qui se reconnecte en pleine délégation
+        // n'a pas de trou d'état (les transitions suivantes arrivent en push).
+        projectActivity: getActiveProjects(),
         // Backward compat: return first active session
         session: Object.values(activeSessions)[0] || null,
       },
@@ -784,6 +807,7 @@ wss.on("connection", (ws: ExtendedWS) => {
     if (errMsg) details.error = errMsg;
     logger.info("ws", "WS client déconnecté", details);
     unsub();
+    unsubActivity();
     terminalEvents.off("data", onTermData);
     terminalEvents.off("exit", onTermExit);
     // IMPORTANT: Do NOT kill all terminals or sessions on disconnect!
@@ -1160,6 +1184,22 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
         clientMsgId: clientMsgId ?? null,
       });
       try {
+        // ── Garde serveur « message vide » (incident 2026-12-23) ──
+        // Un `message` vide ou non-chaîne n'a aucun sens côté modèle : le SDK
+        // construit `{ type: "text", text: "" }` → message user sans parole.
+        // Le frontend l'interdit déjà ; le backend n'avait AUCUNE garde.
+        // Refus EXPLICITE (erreur WS routée par projectId) au lieu d'un
+        // `prompt("")`. Les images seules restent acceptées.
+        const msgCheck = validateUserMessage(message, images);
+        if (!msgCheck.ok) {
+          logger.warn("ws", "pi_prompt refusé : message vide ou invalide", {
+            projectId: pid,
+            messageType: typeof message,
+            images: Array.isArray(images) ? images.length : 0,
+          });
+          ws.send(JSON.stringify({ type: "error", projectId: pid, error: msgCheck.error }));
+          break;
+        }
         // ── Anti-course pi_start/pi_prompt + filet de sécurité ──
         // pi_start peut être encore en vol (rejeu de file WS après coupure,
         // double envoi) ou avoir été perdu (WS coupé au moment du clic) : on
@@ -1217,7 +1257,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
             sendPiHistory(ws, pid, win.messages, "pi_prompt_needs_history", Date.now() - t0, win);
           }
         }
-        const result = await sendPrompt(message, pid, images, msg.timeZone, clientMsgId);
+        const result = await sendPrompt(msgCheck.message, pid, images, msg.timeZone, clientMsgId);
         // If it was a slash command, send the result back
         if (result && result.command) {
           ws.send(JSON.stringify({
@@ -1301,7 +1341,21 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
       // LOT 2 : cf. pi_prompt — un steer crée lui aussi une entrée `user` que
       // l'on doit pouvoir relier à la bulle optimiste du client.
       const clientMsgId = sanitizeClientMsgId(msg.clientMsgId);
-      if (!getValidatedProject(pid) || !message) return;
+      if (!getValidatedProject(pid)) return;
+      // ── Garde « message vide » (incident 2026-12-23) ──
+      // Auparavant `|| !message` jetait en SILENCE : la bulle optimiste du
+      // client restait affichée sans réponse ni erreur. Refus explicite, routé
+      // par projectId (cf. BUG-68).
+      const msgCheck = validateUserMessage(message, images);
+      if (!msgCheck.ok) {
+        logger.warn("ws", "pi_steer refusé : message vide ou invalide", {
+          projectId: pid,
+          messageType: typeof message,
+          images: Array.isArray(images) ? images.length : 0,
+        });
+        ws.send(JSON.stringify({ type: "error", projectId: pid, error: msgCheck.error }));
+        break;
+      }
       // Observabilité incident : pi_steer n'était JAMAIS tracé — l'événement
       // déclencheur du bug « délégations coupées » (session restaurée idle →
       // steer → branche idle de steerPrompt) restait invisible dans les logs.
@@ -1313,12 +1367,24 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
         mode: getSessionInfo(pid)?.activeMode ?? null,
         clientMsgId: clientMsgId ?? null,
       });
+      // ── Garde « session en streaming ? » (BUG-69) ──
+      // Un pi_steer reçu alors que la session est IDLE n'est PLUS perdu en
+      // silence : `steerPrompt` bascule sur un prompt complet (garde ①) et
+      // n'injecte l'horodatage que sur le chemin retenu. On NE refuse PAS (une
+      // erreur jetterait un message utilisateur déjà affiché par la bulle
+      // optimiste du client) : on journalise l'incohérence d'état.
+      if (!isSessionStreaming(pid)) {
+        logger.warn("ws", "pi_steer reçu sur session idle — bascule sur prompt complet", {
+          projectId: pid,
+          mode: getSessionInfo(pid)?.activeMode ?? null,
+        });
+      }
       try {
         // BUG-6 : transmettre les images au steer pour ne pas les perdre
         // pendant le streaming (le SDK supporte steer(text, images?)).
-        await steerPrompt(message, pid, images, msg.timeZone, clientMsgId);
+        await steerPrompt(msgCheck.message, pid, images, msg.timeZone, clientMsgId);
       } catch (e: any) {
-        ws.send(JSON.stringify({ type: "error", error: e.message }));
+        ws.send(JSON.stringify({ type: "error", projectId: pid, error: e.message }));
       }
       break;
     }
