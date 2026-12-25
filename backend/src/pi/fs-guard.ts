@@ -9,7 +9,8 @@
  *
  * Périmètre autorisé (strictement aligné sur ce que le bac à sable voit) :
  *   { cwd du projet + sous-projets liés (groupe de confiance) + /tmp du projet
- *     + session du projet courant }.
+ *     + session du projet courant } + les racines en LECTURE SEULE de l'image
+ *   (`/app/skills` : les skills livrées, cf. ISOLATION_READONLY_ROOTS).
  *
  * Points clés :
  *  - RÉSOLUTION RÉELLE : `..` ET liens symboliques sont résolus ; un symlink
@@ -27,11 +28,19 @@
 import { existsSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildIsolationTarget, isIsolationEnabled, isolationRoots } from "../utils/isolation.js";
+import {
+  buildIsolationTarget,
+  isIsolationEnabled,
+  isolationRoots,
+  ISOLATION_READONLY_ROOTS,
+} from "../utils/isolation.js";
 import type { ToolCallGuardDecision, ToolCallLike } from "./bash-guard.js";
 
 /** Outils du SDK dont le paramètre `path` désigne un fichier ou un dossier. */
 export const FS_TOOLS: readonly string[] = ["read", "write", "edit", "grep", "find", "ls"];
+
+/** Sous-ensemble des outils fichiers qui ÉCRIVENT (interdits sur les racines RO). */
+const FS_WRITE_TOOLS: readonly string[] = ["write", "edit"];
 
 /** Sous-ensemble structurel du `ToolCallEvent` (évite un import SDK côté backend). */
 export interface FsToolCallLike extends ToolCallLike {
@@ -164,6 +173,29 @@ export function guardFsToolCall(
           `Disk isolation is enabled: only the project directory, its linked sub-projects, ` +
           `its own /tmp and its own session are accessible.`,
       };
+    }
+
+    // Racines en LECTURE SEULE (skills livrées par l'image) : `write`/`edit`
+    // y sont refusés. Elles ne sont là que pour être LUES, et l'outil écrit
+    // avec les droits du backend (hors bac à sable) : l'écriture modifierait
+    // l'image. Copier la fiche dans le projet pour l'adapter.
+    if (FS_WRITE_TOOLS.includes(event.toolName)) {
+      const real = realResolve(toAbsolute(rawPath, options.cwd));
+      const hit = ISOLATION_READONLY_ROOTS.find((root) => isInsideRoot(real, realResolve(root)));
+      if (hit) {
+        try {
+          options.log?.(`[fs-guard] ${event.toolName} bloqué : ${rawPath.slice(0, 200)} (racine en lecture seule)`);
+        } catch {
+          /* le log ne doit jamais faire échouer le garde-fou */
+        }
+        return {
+          block: true,
+          reason:
+            `${event.toolName}: path "${rawPath}" is READ-ONLY. Disk isolation is enabled: ` +
+            `"${hit}" holds the skills bundled with the image. Copy the file into the project ` +
+            `and edit the copy.`,
+        };
+      }
     }
 
     if (verdict.remapped && verdict.path !== rawPath) {

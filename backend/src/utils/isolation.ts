@@ -330,12 +330,34 @@ export function buildBwrapArgv(target: IsolationTarget, options: BwrapArgvOption
 }
 
 /**
+ * Racines autorisées SUPPLÉMENTAIRES, hors périmètre projet, en LECTURE SEULE.
+ *
+ * `/app/skills` = les skills livrées PAR L'IMAGE Docker (copie de `skills/` du
+ * dépôt, cf. Dockerfile). Le seed les copie dans `~/.pi/agent/skills`
+ * (`skills-seed.ts`) mais ce dossier est INVISIBLE dans le bac à sable — le
+ * home y est un tmpfs vide — alors que `/app` y est monté (`--ro-bind / /`).
+ * Sans cette racine, le garde-fou des outils fichiers refusait `read
+ * /app/skills/<nom>/SKILL.md` : l'agent voyait la skill dans son prompt
+ * (nom + description) sans jamais pouvoir en lire la fiche.
+ *
+ * Écriture refusée sur ces racines (cf. `FS_WRITE_TOOLS` de fs-guard.ts).
+ */
+export const ISOLATION_READONLY_ROOTS: readonly string[] = ["/app/skills"];
+
+/**
  * Racines autorisées pour le projet (barrière B — outils fichiers) :
- * cwd du projet + sous-projets liés + `/tmp` du projet + session du projet.
+ * cwd du projet + sous-projets liés + `/tmp` du projet + session du projet
+ * + les racines en lecture seule de l'image (`/app/skills`).
  * Strictement aligné sur ce que le bac à sable laisse voir.
  */
 export function isolationRoots(target: IsolationTarget): string[] {
-  return dedupePaths([target.cwd, ...target.linkedCwds, target.tmpDir, target.sessionDir]);
+  return dedupePaths([
+    target.cwd,
+    ...target.linkedCwds,
+    target.tmpDir,
+    target.sessionDir,
+    ...ISOLATION_READONLY_ROOTS,
+  ]);
 }
 
 /** Crée le dossier `/tmp` du projet (source de bind obligatoire). */

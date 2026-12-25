@@ -67,7 +67,15 @@ Règles opérationnelles (déclencheurs concrets) :
   projet : Dockerfile, entrypoint.sh, config, script non indexé) ou si cbm_* est absent.
 
 These are 100x more token-efficient than file-by-file exploration. Use them when possible.
-grep/find/ls are still available as fallback for files outside the project or if cbm_* tools are not available.` + GIT_SAFETY_RULES,
+grep/find/ls are still available as fallback for files outside the project or if cbm_* tools are not available.
+
+## Skills livrées avec Pi-Web (dans l'image)
+
+Les fiches des skills livrées par l'image sont lisibles à \`/app/skills/<nom>/SKILL.md\`
+— copie IDENTIQUE de celles que le SDK liste sous \`~/.pi/agent/skills\`, dossier
+INVISIBLE dans le bac à sable disque (le home y est masqué). Quand une skill
+listée couvre la tâche, lis sa fiche avec \`read\` sur \`/app/skills/<nom>/SKILL.md\`
+(racine en LECTURE SEULE : pour l'adapter, copie-la dans le projet).` + GIT_SAFETY_RULES,
   harness: `## Mode HARNESS — Chef de Projet
 
 Tu es le chef de projet. Tu discutes avec l'utilisateur et délègues l'exécution aux fonctions de routage.

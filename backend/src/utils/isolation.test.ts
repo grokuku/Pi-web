@@ -24,6 +24,7 @@ const { CONFIG_FILE } = vi.hoisted(() => {
 import {
   ISOLATION_BWRAP_ENV,
   ISOLATION_MASKED_PATHS,
+  ISOLATION_READONLY_ROOTS,
   ISOLATION_TMP_ROOT,
   buildBwrapArgv,
   getIsolationStatus,
@@ -172,6 +173,16 @@ describe("buildBwrapArgv — projet LIÉ (groupe de confiance)", () => {
     expect(roots).toContain(projectTmpDir("pid-1"));
     expect(roots).toContain("/root/.pi/agent/sessions/projects/pid-1");
     expect(roots).not.toContain("/projects"); // la racine partagée n'est JAMAIS une racine autorisée
+  });
+
+  it("isolationRoots inclut /app/skills (skills livrées par l'image, lecture seule)", () => {
+    // Sans cette racine, `read /app/skills/<nom>/SKILL.md` était refusé : la copie
+    // semée dans ~/.pi/agent/skills est invisible dans le bac à sable (home tmpfs).
+    expect(isolationRoots(linked)).toContain("/app/skills");
+    expect(ISOLATION_READONLY_ROOTS).toEqual(["/app/skills"]);
+    // Le reste du périmètre est inchangé : aucun autre dossier de l'image n'est ouvert.
+    const roots = isolationRoots(linked);
+    expect(roots.filter((r) => r.startsWith("/app"))).toEqual(["/app/skills"]);
   });
 });
 

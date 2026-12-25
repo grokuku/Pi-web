@@ -142,6 +142,27 @@ describe("guardFsToolCall — handler tool_call", () => {
     expect(FS_TOOLS).toEqual(["read", "write", "edit", "grep", "find", "ls"]);
   });
 
+  it("racine en LECTURE SEULE (/app/skills) ⇒ `read` autorisé, `write`/`edit` refusés", () => {
+    saveIsolationSettings({ enabled: true });
+    const skill = "/app/skills/blood/SKILL.md";
+    const opts = { cwd: projA, roots: [...ROOTS, "/app/skills"], tmpDir };
+
+    expect(guardFsToolCall({ toolName: "read", input: { path: skill } }, opts)).toBeUndefined();
+
+    for (const toolName of ["write", "edit"]) {
+      const decision = guardFsToolCall({ toolName, input: { path: skill } }, opts);
+      expect(decision?.block, toolName).toBe(true);
+      expect(decision?.reason).toContain("READ-ONLY");
+      expect(decision?.reason).not.toMatch(/[àâäçéèêëîïôöùûüÿœ]/i);
+    }
+  });
+
+  it("une écriture DANS le projet reste autorisée (la règle RO ne déborde pas)", () => {
+    saveIsolationSettings({ enabled: true });
+    const event = { toolName: "write", input: { path: path.join(projA, "nouveau.txt"), content: "x" } };
+    expect(guardFsToolCall(event, { cwd: projA, roots: ROOTS, tmpDir })).toBeUndefined();
+  });
+
   it("sans `path` (grep/find/ls par défaut) ⇒ laisse passer (cwd du projet)", () => {
     saveIsolationSettings({ enabled: true });
     expect(guardFsToolCall({ toolName: "ls", input: {} }, { cwd: projA, roots: ROOTS, tmpDir })).toBeUndefined();

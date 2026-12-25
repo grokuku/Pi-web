@@ -15,7 +15,7 @@ décrivent un **écosystème** qui n'est pas forcément installé sur la machine
 
 | Catégorie | Fiches | Où elles vivent | Livrées avec Pi-Web ? |
 |---|---|---|---|
-| **Portables** — ne référencent que le dépôt Pi-Web lui-même (chemins internes) ou des notions génériques de l'outil CBM | `pi-web-ui`, `pi-web-cbm` | `skills/` du dépôt Pi-Web | ✅ semées au démarrage dans `~/.pi/agent/skills/` si absentes |
+| **Portables** — ne référencent que le dépôt Pi-Web lui-même (chemins internes) ou des notions génériques de l'outil CBM | `pi-web-ui`, `pi-web-cbm`, `blood` | `skills/` du dépôt Pi-Web | ✅ semées au démarrage dans `~/.pi/agent/skills/` si absentes |
 | **Écosystème holaf** — ne s'appliquent que si la bibliothèque `holaf-lib` est présente sur la machine | `holaf-conventions`, `holaf-briques` | `/projects/holaf-lib/skills/` (dépôt de la bibliothèque) | ❌ jamais semées par Pi-Web |
 
 **Pourquoi cette séparation :** une installation neuve de Pi-Web (autre
@@ -35,6 +35,7 @@ les ignorer* (adaptation possible si la lib est installée ailleurs).
 |---|---|
 | `pi-web-ui` | Conventions d'interface de Pi-Web : thème (briques `tokens` vendorisées), icônes via `HolafIcon`, règle du repli des blocs de détail. |
 | `pi-web-cbm` | Pièges vérifiés du graphe CBM (coalesce, symlinks, workspaces liés, cross-repo-intelligence, daemon indisponible…) — complément de la skill `codebase-memory`. |
+| `blood` | Le langage Blood (pré-alpha, `anomalyco/blood`) : syntaxe, boucle de travail (`blood test`/`check`/`lint`/`build`), pièges, et renvois vers `references/*.md`. Copiée telle quelle de la release épinglée dans l'image (`share/skill/` de l'archive Blood) — voir « Mettre à jour Blood » dans le README. |
 
 ⚠️ La skill `codebase-memory` **n'est pas livrée par Pi-Web** : elle est générée
 par le binaire CBM (`codebase-memory-mcp`) à chaque installation/mise à jour.

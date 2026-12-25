@@ -22,6 +22,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    # ⚠ UPGRADE DE BLOOD SANS ÉDITER UN FICHIER : remplir ce champ (ex. 0.0.23)
+    # puis lancer le workflow → le build reçoit `--build-arg BLOOD_VERSION=…`.
+    # Vide ⇒ la valeur par défaut du Dockerfile (`ARG BLOOD_VERSION`) s'applique.
+    # C'est la SEULE source de version de Blood côté CI (le Dockerfile reste la
+    # source de vérité du défaut). Blood est pré-alpha : ça bouge vite.
+    inputs:
+      blood_version:
+        description: "Version de Blood à embarquer (X.Y.Z, sans 'v') — vide = défaut du Dockerfile"
+        required: false
+        default: ""
+        type: string
 
 # Un push qui enchaîne plusieurs commits annule le run précédent : les tags
 # `:test` / `:sha-<court>` du run annulé ne sont simplement jamais publiés.
@@ -212,6 +223,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Le champ `blood_version` du workflow_dispatch (optionnel) devient le
+      # build-arg BLOOD_VERSION du Dockerfile. Validation ICI (pas dans le
+      # Dockerfile) : un champ mal rempli échoue en 2 s avec un message clair,
+      # au lieu d'un `curl` 404 en pleine construction d'image.
+      # Aucune interpolation `${{ }}` dans le script : tout passe par `env:`.
+      - name: Build-arg Blood (workflow_dispatch)
+        env:
+          BLOOD_VERSION_INPUT: ${{ inputs.blood_version }}
+        run: |
+          set -euo pipefail
+          want="${BLOOD_VERSION_INPUT:-}"
+          arg=""
+          if [ -n "${want}" ]; then
+            if ! printf '%s' "${want}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::blood_version='${want}' invalide : attendu X.Y.Z (ex. 0.0.22), sans 'v' ni suffixe."
+              exit 1
+            fi
+            arg="BLOOD_VERSION=${want}"
+            echo "::notice::Blood épinglé à ${want} (build-arg BLOOD_VERSION)"
+          else
+            echo "::notice::blood_version vide → valeur par défaut du Dockerfile (ARG BLOOD_VERSION)"
+          fi
+          echo "BLOOD_BUILD_ARG=${arg}" >> "$GITHUB_ENV"
+
       # `load: true` : l'image reste dans le daemon du runner pour le smoke
       # test. Un seul build — le push se fait ensuite par re-tag, pas par un
       # second build.
@@ -223,6 +258,7 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ env.CI_IMAGE_LOCAL }}
+          build-args: ${{ env.BLOOD_BUILD_ARG }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

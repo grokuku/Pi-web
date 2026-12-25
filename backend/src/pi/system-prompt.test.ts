@@ -62,6 +62,15 @@ describe("buildPiWebSystemPrompt", () => {
     expect(out).toContain(GIT_SAFETY_RULES);
   });
 
+  it("code : dit où lire les fiches des skills livrées dans l'image (/app/skills)", () => {
+    // Sans cette indication, l'agent voyait la skill dans son prompt (nom +
+    // description) mais le chemin listé (~/.pi/agent/skills) est INVISIBLE dans
+    // le bac à sable disque → la fiche restait illisible.
+    const out = buildPiWebSystemPrompt(DEFAULT_BASE, "code", ["read"], ctxFor("code"));
+    expect(out).toContain("/app/skills/<nom>/SKILL.md");
+    expect(out).toContain("LECTURE SEULE");
+  });
+
   it("harness : remplace l'identité par défaut et signale le mode ROUTING", () => {
     const out = buildPiWebSystemPrompt(DEFAULT_BASE, "harness", ["delegate"], ctxFor("harness"));
 

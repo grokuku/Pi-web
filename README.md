@@ -92,7 +92,23 @@ Use `Shift+Tab` or the sidebar commands to cycle through thinking levels (off �
 
 ### Skills
 
-Pi-Web ships two built-in skills in `skills/` (Pi-Web UI conventions, CBM graph pitfalls). On startup they are installed into `~/.pi/agent/skills/` **only if not already present** — your local copies are never overwritten, edit them freely. Skills that depend on other ecosystem repositories (e.g. the `holaf-lib` library) are intentionally **not** shipped here. See `docs/skills.md` (French) for details, customization, and how to restore a bundled skill.
+Pi-Web ships three built-in skills in `skills/` (Pi-Web UI conventions, CBM graph pitfalls, the Blood language). On startup they are installed into `~/.pi/agent/skills/` **only if not already present** — your local copies are never overwritten, edit them freely. Skills that depend on other ecosystem repositories (e.g. the `holaf-lib` library) are intentionally **not** shipped here. See `docs/skills.md` (French) for details, customization, and how to restore a bundled skill.
+
+### Blood (programming language)
+
+The image ships the **Blood** compiler ([`anomalyco/blood`](https://github.com/anomalyco/blood), **pre-alpha** — the language will break between versions) plus `clang-16`/`lld-16`, so the agent can write, check, build and run `.blood` programs:
+
+- compiler installed at `/opt/blood` (pinned version, `blood` on `PATH`); `blood guide` prints the offline language/CLI guides (`blood guide list`)
+- `BLOOD_DB=/tmp/.blood-db` and `BLOOD_PKG_CACHE=/tmp/.blood-pkgs`: in the agent's disk sandbox `/tmp` is a **per-project** directory that persists, so the incremental store survives between commands
+- `BLOOD_TOOLCHAIN=local`: the compiler from the image is the only one used (no download at run time)
+- `blood test --engine vm` runs tests without Clang; `blood build` / `blood run` use the bundled Clang 16+
+
+**Upgrading Blood** — two ways, no checksum to copy:
+
+1. **GitHub Actions (no file to edit):** Actions → `CI image (validate & publish :test)` → *Run workflow* → fill `blood_version` (e.g. `0.0.23`) → the build receives `--build-arg BLOOD_VERSION=…`.
+2. **In the repo:** change `ARG BLOOD_VERSION=` in the `Dockerfile` (single source of truth) and push to `main`.
+
+The release's `SHA256SUMS.txt` is downloaded and verified before extraction (a missing asset name or a tampered archive fails the build), and `blood --version` runs at the end of the image build. The bundled skill `skills/blood/` comes from the same release (`share/skill/` in the archive): copy it over when you bump the version, otherwise it describes the previous syntax.
 
 ## Keyboard shortcuts
 

@@ -196,6 +196,86 @@ RUN curl -fsSL -o /tmp/cbm.tgz \
 # PREND LE DESSUS : l'entrypoint n'écrase jamais un CBM_BIN_PATH existant.
 ENV CBM_BIN_PATH=/opt/cbm/bin/codebase-memory-mcp
 
+# ─── Clang 16 + lld — requis par Blood pour compiler en NATIF ─────────────
+# Blood exige Clang 16+ (`$BLOOD_CC`) pour `blood build` / `blood run` : le
+# compilateur émet de l'IR LLVM puis appelle clang (et `ld.lld` pour l'édition
+# de liens). `blood test --engine vm` tourne SANS clang, mais pas `blood run`.
+# L'image n'a que gcc (build-essential, bloc « light ») et le Debian bookworm
+# de la base ne propose que clang-14 par défaut → on installe clang-16 + lld-16
+# NOMMÉMENT (paquets de bookworm main, aucune source tierce, aucune clé APT),
+# puis on expose les noms attendus (`clang`, `lld`, `ld.lld`, `wasm-ld`) dans
+# /usr/local/bin (déjà en tête du PATH, y compris dans le bac à sable).
+# `--no-install-recommends` : contrat du fichier, maintenu.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        clang-16 \
+        lld-16 \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/bin/clang-16   /usr/local/bin/clang \
+    && ln -sf /usr/bin/lld-16     /usr/local/bin/lld \
+    && ln -sf /usr/bin/ld.lld-16  /usr/local/bin/ld.lld \
+    && ln -sf /usr/bin/wasm-ld-16 /usr/local/bin/wasm-ld \
+    && clang --version
+
+# ─── Blood (anomalyco/blood) — EMBARQUÉ DANS L'IMAGE ─────────────────────
+# Blood est un langage PRÉ-ALPHA (pas de compatibilité ascendante avant 1.0) :
+# il est livré PAR L'IMAGE, à version FIGÉE, pour que l'agent puisse écrire,
+# compiler (`blood check` / `blood build`) et lancer (`blood run`) un programme
+# `.blood` depuis le bac à sable (outil bash).
+#
+# ⚠ EMPLACEMENT : /opt/blood — lisible et exécutable dans `bwrap` (`--ro-bind / /`),
+# et HORS volume. Surtout PAS sous `$HOME` : dans le bac à sable le home est un
+# tmpfs VIDE (isolation.ts) → un binaire livré là serait perdu à chaque appel.
+#
+# ⚠ ARBORESCENCE : celle de l'installateur officiel (tools/install/install.sh) —
+#   toolchains/v<ver>/{blood,blood-dev,std-store/,share/}
+#   default -> toolchains/v<ver>   ·   bin/blood -> ../default/blood
+# Le binaire résout son `std-store` en SUIVANT ses liens symboliques (vérifié),
+# d'où le lien final dans /usr/local/bin comme pour Go.
+#
+# ⚠ UPGRADE = UNE SEULE VALEUR À CHANGER : BLOOD_VERSION ci-dessous, ou le champ
+# `blood_version` du workflow_dispatch de ci.yml (aucun fichier à éditer).
+# AUCUNE somme à recopier à la main : le `SHA256SUMS.txt` de la release est
+# téléchargé et vérifié AVANT extraction (nom d'asset absent, ligne en double ou
+# archive altérée ⇒ le build échoue ICI). `--version` en fin de bloc : garde-fou.
+#
+# ⚠ PRÉ-REQUIS (README upstream) : Linux x86-64, glibc 2.27+, Clang 16+ (bloc
+# ci-dessus) ; le CPU doit être Haswell / Zen ou plus récent (`BLOOD_CPU=generic`
+# pour du matériel plus ancien).
+ARG BLOOD_VERSION=0.0.22
+RUN set -eu; \
+    asset="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"; \
+    url="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}"; \
+    curl -fsSL -o "/tmp/${asset}" "${url}/${asset}"; \
+    curl -fsSL -o /tmp/blood-SHA256SUMS.txt "${url}/SHA256SUMS.txt"; \
+    line="$(grep -E "  ${asset}\$" /tmp/blood-SHA256SUMS.txt || true)"; \
+    if [ "$(printf '%s\n' "${line}" | grep -c .)" -ne 1 ]; then \
+      echo "[blood] ${asset}: entrée SHA256SUMS.txt absente ou ambiguë" >&2; exit 1; \
+    fi; \
+    (cd /tmp && printf '%s\n' "${line}" | sha256sum -c -); \
+    tc="/opt/blood/toolchains/v${BLOOD_VERSION}"; \
+    mkdir -p "${tc}" /opt/blood/bin; \
+    tar -C "${tc}" -xzf "/tmp/${asset}"; \
+    test -x "${tc}/blood"; \
+    test -s "${tc}/std-store/sysroot.k2"; \
+    if [ -f "${tc}/blood-dev" ]; then ln -sfn ../default/blood-dev /opt/blood/bin/blood-dev; fi; \
+    ln -sfn "toolchains/v${BLOOD_VERSION}" /opt/blood/default; \
+    ln -sfn ../default/blood /opt/blood/bin/blood; \
+    ln -sf /opt/blood/bin/blood /usr/local/bin/blood; \
+    rm -f "/tmp/${asset}" /tmp/blood-SHA256SUMS.txt; \
+    blood --version
+
+# ── Cache Blood : /tmp dans le bac à sable = dossier PAR PROJET qui PERSISTE
+# (`/tmp` du bwrap = /var/tmp/pi-web-iso/<projectId>). Sans ça, le store
+# incrémental (recalculs évités) et les paquets récupérés iraient dans `$HOME`
+# — un tmpfs vide refait à chaque appel : tout serait perdu à chaque commande.
+# (`/var/tmp` est, lui, un tmpfs privé PAR INVOCATION : ne rien y mettre.)
+ENV BLOOD_DB=/tmp/.blood-db
+ENV BLOOD_PKG_CACHE=/tmp/.blood-pkgs
+# Le compilateur installé est le SEUL outil de l'image : on ignore un éventuel
+# « pin » de version du projet (`BLOOD_TOOLCHAIN=local`), sinon Blood essaierait
+# de télécharger un autre compilateur au milieu de l'appel.
+ENV BLOOD_TOOLCHAIN=local
+
 WORKDIR /app
 
 COPY VERSION ./VERSION
