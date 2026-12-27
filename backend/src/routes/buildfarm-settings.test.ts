@@ -1,0 +1,392 @@
+/**
+ * buildfarm-settings.test.ts — RÉGLAGE du buildfarm (lot 3).
+ *
+ * Contrat :
+ *  - GET /api/settings/buildfarm → config effective + DÉTECTION par projet ;
+ *    `?projectId=` filtre et un id inconnu est REFUSÉ (jamais deviné) ;
+ *  - PUT → validation stricte (400 + `code` anglais) → écriture du fichier
+ *    `.data/buildfarm.json` → la vue renvoyée EST la config effective ;
+ *  - ROUND-TRIP : ce qui est écrit est ce que `pi/buildfarm.ts` relit
+ *    (`loadBuildfarmConfig` + `resolveProjectBuildfarmConfig`) — pas de
+ *    redémarrage nécessaire, la restriction par projet est bien celle-là.
+ *
+ * Aucun projet réel : le registre (`projects/manager.ts`) est simulé sur des
+ * dossiers temporaires ; le fichier de réglage est TEMPORAIRE.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Fichier de réglage TEMPORAIRE (jamais le .data du serveur).
+const { CONFIG_FILE } = vi.hoisted(() => {
+  const file = `/tmp/piweb-buildfarm-route-cfg-${process.pid}-${Date.now()}.json`;
+  process.env.PIWEB_BUILDFARM_CONFIG = file;
+  return { CONFIG_FILE: file };
+});
+
+// Projets simulés (remplis dans beforeEach) — aucun accès au vrai registre.
+const { registry } = vi.hoisted(() => ({
+  registry: { projects: [] as { id: string; name: string; cwd: string; storage: string }[] },
+}));
+
+vi.mock("../projects/manager.js", () => ({
+  getAllProjects: () => registry.projects,
+  getProject: (id: string) => registry.projects.find((p) => p.id === id),
+}));
+
+// Le routeur settings importe la session du SDK : on la remplace.
+vi.mock("../pi/session.js", () => ({
+  setModel: vi.fn(),
+  setThinkingLevel: vi.fn(),
+  cycleModel: vi.fn(),
+  getSessionInfo: vi.fn(),
+  compactSession: vi.fn(),
+  newSession: vi.fn(),
+  reloadModelRegistry: vi.fn(async () => {}),
+  getSession: vi.fn(),
+}));
+
+import router from "./settings.js";
+import {
+  loadBuildfarmConfig,
+  resolveProjectBuildfarmConfig,
+  detectBuildfarmCommands,
+  type BuildfarmConfig,
+} from "../pi/buildfarm.js";
+import {
+  serializeBuildfarmSettings,
+  validateBuildfarmSettingsPayload,
+  isSafeStepFolder,
+  BUILDFARM_MAX_EXCLUSIONS,
+} from "./buildfarm-settings.js";
+
+const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "piweb-buildfarm-route-"));
+
+/** Un projet « vitest + tsc » (racine) et un dossier vide (rien à détecter). */
+function seedProjects() {
+  const rich = path.join(tmpRoot, "projet-riche");
+  mkdirSync(path.join(rich, "backend"), { recursive: true });
+  writeFileSync(path.join(rich, "package.json"), JSON.stringify({ name: "rich", devDependencies: { vitest: "^1" } }));
+  writeFileSync(path.join(rich, "tsconfig.json"), "{}");
+  const vide = path.join(tmpRoot, "projet-vide");
+  mkdirSync(vide, { recursive: true });
+  registry.projects = [
+    { id: "pid-rich", name: "Projet riche", cwd: rich, storage: "local" },
+    { id: "pid-vide", name: "Projet vide", cwd: vide, storage: "local" },
+    { id: "pid-lie", name: "Projet lié", cwd: rich, storage: "linked" },
+  ];
+}
+
+function deleteConfig() {
+  try {
+    if (existsSync(CONFIG_FILE)) rmSync(CONFIG_FILE, { force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+function call(method: string, url: string, body?: unknown, query: Record<string, any> = {}) {
+  return new Promise<{ status: number; body: any }>((resolve) => {
+    const req: any = { method, url, body, headers: {}, query, params: {} };
+    const res: any = {
+      statusCode: 200,
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      json(payload: any) {
+        resolve({ status: this.statusCode, body: payload });
+        return this;
+      },
+    };
+    (router as any)(req, res, () => resolve({ status: 404, body: { error: "no matching route" } }));
+  });
+}
+
+beforeEach(() => {
+  deleteConfig();
+  seedProjects();
+});
+
+afterAll(() => {
+  deleteConfig();
+  rmSync(tmpRoot, { recursive: true, force: true });
+});
+
+// ── 1. Vue (pure) ────────────────────────────────────────
+
+describe("serializeBuildfarmSettings — ce que l'interface affiche", () => {
+  it("sans fichier : global actif, détection proposée, exclusions par défaut", () => {
+    const view = serializeBuildfarmSettings(loadBuildfarmConfig(), registry.projects, detectBuildfarmCommands);
+    expect(view.enabled).toBe(true);
+    expect(view.maxSteps).toBe(8);
+    expect(view.defaultExclusions).toEqual(["node_modules", ".git", "dist", ".data", "*.tsbuildinfo"]);
+    const rich = view.projects.find((p) => p.id === "pid-rich")!;
+    expect(rich.enabled).toBe(true);
+    expect(rich.commandes).toBeNull();
+    expect(rich.exclusionsCustom).toBe(false);
+    expect(rich.exclusions).toEqual(view.defaultExclusions);
+    // Détection : vitest + tsc remontés depuis la racine.
+    expect(rich.detection?.steps.map((s) => s.name)).toEqual(["racine tests (vitest)", "racine tsc"]);
+    // Sans configuration, les étapes effectives SONT la détection.
+    expect(rich.effectiveSteps.map((s) => s.cmd)).toEqual(rich.detection!.steps.map((s) => s.cmd));
+    // Projet sans rien de détectable : aucune étape (aucun job, comportement voulu).
+    expect(view.projects.find((p) => p.id === "pid-vide")!.effectiveSteps).toEqual([]);
+    // Workspace lié : signalé (l'autotest y couvre tout).
+    expect(view.projects.find((p) => p.id === "pid-lie")!.linked).toBe(true);
+    expect(rich.linked).toBe(false);
+  });
+
+  it("config par projet : interrupteur, commandes restreintes, exclusions", () => {
+    const config: BuildfarmConfig = {
+      enabled: true,
+      projets: {
+        "pid-rich": {
+          enabled: false,
+          commandes: [{ nom: "backend", commande: "npx vitest run", dossier: "backend" }],
+          exclusions: ["node_modules", ".cache"],
+        },
+      },
+    };
+    const view = serializeBuildfarmSettings(config, registry.projects, detectBuildfarmCommands);
+    const rich = view.projects.find((p) => p.id === "pid-rich")!;
+    expect(rich.enabled).toBe(false);
+    expect(rich.commandes).toEqual([{ nom: "backend", commande: "npx vitest run", dossier: "backend" }]);
+    expect(rich.exclusions).toEqual(["node_modules", ".cache"]);
+    expect(rich.exclusionsCustom).toBe(true);
+    // Les commandes configurées REMPLACENT la détection.
+    expect(rich.effectiveSteps).toEqual([
+      { name: "backend", cwd: "backend", cmd: "npx vitest run" },
+    ]);
+    // Les autres projets ne sont pas touchés.
+    expect(view.projects.find((p) => p.id === "pid-vide")!.enabled).toBe(true);
+  });
+
+  it("interrupteur global coupé ⇒ tous les projets inactifs", () => {
+    const view = serializeBuildfarmSettings(
+      { enabled: false, projets: { "pid-rich": { enabled: true } } },
+      registry.projects,
+      detectBuildfarmCommands,
+    );
+    expect(view.projects.every((p) => p.enabled === false)).toBe(true);
+  });
+
+  it("une détection qui échoue ne casse pas la vue (projet éditable quand même)", () => {
+    const view = serializeBuildfarmSettings(loadBuildfarmConfig(), registry.projects, () => {
+      throw new Error("detect failed");
+    });
+    expect(view.projects).toHaveLength(3);
+    expect(view.projects[0].detection).toBeNull();
+    expect(view.projects[0].detectionError).toBe("detect failed");
+    expect(view.projects[0].effectiveSteps).toEqual([]);
+  });
+});
+
+// ── 2. Validation (pure) ─────────────────────────────────
+
+describe("validateBuildfarmSettingsPayload", () => {
+  const known = ["pid-rich", "pid-vide"];
+
+  it("accepte une config valide et la normalise", () => {
+    const parsed = validateBuildfarmSettingsPayload(
+      {
+        enabled: true,
+        projets: {
+          "pid-rich": {
+            enabled: true,
+            commandes: [{ nom: " backend ", commande: "npx vitest run\n", dossier: "backend" }],
+            exclusions: ["node_modules", "  "],
+          },
+        },
+      },
+      known,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.config).toEqual({
+      enabled: true,
+      // `enabled: true` est le défaut → non conservé ; le reste nettoyé.
+      projets: {
+        "pid-rich": {
+          commandes: [{ nom: "backend", commande: "npx vitest run", dossier: "backend" }],
+          exclusions: ["node_modules"],
+        },
+      },
+    });
+  });
+
+  it("corps invalide ⇒ SETTINGS_BUILDFARM_INVALID", () => {
+    for (const body of [null, [], "x", {}, { enabled: "true" }, { enabled: true, projets: [] }]) {
+      const parsed = validateBuildfarmSettingsPayload(body, known);
+      expect(parsed.ok, JSON.stringify(body)).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.code).toBe("SETTINGS_BUILDFARM_INVALID");
+        expect(parsed.error).not.toMatch(/[àâäçéèêëîïôöùûüÿœ]/i);
+      }
+    }
+  });
+
+  it("projectId inconnu ⇒ SETTINGS_BUILDFARM_PROJECT_UNKNOWN (jamais deviné)", () => {
+    const parsed = validateBuildfarmSettingsPayload(
+      { enabled: true, projets: { "pid-inexistant": { enabled: false } } },
+      known,
+    );
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.code).toBe("SETTINGS_BUILDFARM_PROJECT_UNKNOWN");
+      expect(parsed.details).toEqual({ projectId: "pid-inexistant" });
+    }
+  });
+
+  it("trop d'étapes ⇒ SETTINGS_BUILDFARM_TOO_MANY_STEPS", () => {
+    const commandes = Array.from({ length: 9 }, (_, i) => ({ commande: `echo ${i}` }));
+    const parsed = validateBuildfarmSettingsPayload({ enabled: true, projets: { "pid-rich": { commandes } } }, known);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.code).toBe("SETTINGS_BUILDFARM_TOO_MANY_STEPS");
+  });
+
+  it("commande vide / multiligne trop longue / non chaîne ⇒ SETTINGS_BUILDFARM_COMMAND_INVALID", () => {
+    const bad = [
+      [{ commande: "   " }],
+      [{ commande: 42 }],
+      [{ nom: 3, commande: "echo ok" }],
+      [{ nom: "x".repeat(200), commande: "echo ok" }],
+      [{ commande: "y".repeat(600) }],
+      [{ commande: "echo ok", dossier: 42 }],
+      [{ commande: "echo ok", dossier: "../ailleurs" }],
+      [{ commande: "echo ok", dossier: "/etc" }],
+      [{ commande: "echo ok", dossier: "a/../b" }],
+    ];
+    for (const commandes of bad) {
+      const parsed = validateBuildfarmSettingsPayload({ enabled: true, projets: { "pid-rich": { commandes } } }, known);
+      expect(parsed.ok, JSON.stringify(commandes)).toBe(false);
+      if (!parsed.ok) {
+        expect(["SETTINGS_BUILDFARM_COMMAND_INVALID", "SETTINGS_BUILDFARM_DOSSIER_INVALID"]).toContain(parsed.code);
+      }
+    }
+  });
+
+  it("isSafeStepFolder", () => {
+    expect(isSafeStepFolder(".")).toBe(true);
+    expect(isSafeStepFolder("")).toBe(true);
+    expect(isSafeStepFolder("Pi-Web/backend")).toBe(true);
+    expect(isSafeStepFolder("../x")).toBe(false);
+    expect(isSafeStepFolder("/abs")).toBe(false);
+    expect(isSafeStepFolder("C:/windows")).toBe(false);
+    expect(isSafeStepFolder("a\\b")).toBe(false);
+  });
+
+  it("exclusions invalides ⇒ SETTINGS_BUILDFARM_EXCLUSIONS_INVALID", () => {
+    const nonTableau = validateBuildfarmSettingsPayload(
+      { enabled: true, projets: { "pid-rich": { exclusions: "node_modules" } } },
+      known,
+    );
+    expect(nonTableau.ok).toBe(false);
+    if (!nonTableau.ok) expect(nonTableau.code).toBe("SETTINGS_BUILDFARM_EXCLUSIONS_INVALID");
+
+    const trop = validateBuildfarmSettingsPayload(
+      {
+        enabled: true,
+        projets: { "pid-rich": { exclusions: Array.from({ length: BUILDFARM_MAX_EXCLUSIONS + 1 }, (_, i) => `e${i}`) } },
+      },
+      known,
+    );
+    expect(trop.ok).toBe(false);
+    if (!trop.ok) expect(trop.code).toBe("SETTINGS_BUILDFARM_EXCLUSIONS_INVALID");
+  });
+});
+
+// ── 3. Routes ────────────────────────────────────────────
+
+describe("GET /api/settings/buildfarm", () => {
+  it("renvoie la config effective + la détection de chaque projet", async () => {
+    const res = await call("GET", "/buildfarm");
+    expect(res.status).toBe(200);
+    expect(res.body.enabled).toBe(true);
+    expect(res.body.projects.map((p: any) => p.id)).toEqual(["pid-rich", "pid-vide", "pid-lie"]);
+    const rich = res.body.projects.find((p: any) => p.id === "pid-rich");
+    expect(rich.detection.steps.length).toBeGreaterThan(0);
+    expect(rich.effectiveSteps).toEqual(rich.detection.steps);
+  });
+
+  it("?projectId= filtre la liste", async () => {
+    const res = await call("GET", "/buildfarm", undefined, { projectId: "pid-vide" });
+    expect(res.status).toBe(200);
+    expect(res.body.projects.map((p: any) => p.id)).toEqual(["pid-vide"]);
+  });
+
+  it("?projectId= inconnu ⇒ 400 SETTINGS_BUILDFARM_PROJECT_UNKNOWN (jamais deviné)", async () => {
+    const res = await call("GET", "/buildfarm", undefined, { projectId: "pid-inexistant" });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: "unknown project id",
+      code: "SETTINGS_BUILDFARM_PROJECT_UNKNOWN",
+      details: { projectId: "pid-inexistant" },
+    });
+  });
+});
+
+describe("PUT /api/settings/buildfarm", () => {
+  it("enregistre et renvoie la vue effective (écriture du fichier)", async () => {
+    const res = await call("PUT", "/buildfarm", {
+      enabled: false,
+      projets: { "pid-rich": { commandes: [{ nom: "backend", commande: "npx vitest run", dossier: "backend" }] } },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.enabled).toBe(false);
+    const rich = res.body.projects.find((p: any) => p.id === "pid-rich");
+    expect(rich.enabled).toBe(false);
+    expect(rich.effectiveSteps).toEqual([{ name: "backend", cwd: "backend", cmd: "npx vitest run" }]);
+    // Le fichier est bien écrit (JSON canonique).
+    expect(JSON.parse(readFileSync(CONFIG_FILE, "utf-8"))).toEqual({
+      enabled: false,
+      projets: { "pid-rich": { commandes: [{ nom: "backend", commande: "npx vitest run", dossier: "backend" }] } },
+    });
+  });
+
+  it("corps invalide ⇒ 400 avec `code` anglais, RIEN n'est écrit", async () => {
+    const res = await call("PUT", "/buildfarm", { enabled: true, projets: { "pid-inconnu": {} } });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("SETTINGS_BUILDFARM_PROJECT_UNKNOWN");
+    expect(existsSync(CONFIG_FILE)).toBe(false);
+  });
+
+  it("ROUND-TRIP : la config écrite est celle que le module relit (restriction par projet)", async () => {
+    // L'utilisateur restreint le workspace lié à 2 étapes.
+    const res = await call("PUT", "/buildfarm", {
+      enabled: true,
+      projets: {
+        "pid-lie": {
+          commandes: [
+            { nom: "Pi-Web backend", commande: "npx vitest run", dossier: "Pi-Web/backend" },
+            { nom: "Pi-Web frontend", commande: "npx vitest run", dossier: "Pi-Web/frontend" },
+          ],
+          exclusions: ["node_modules", ".git", "dist", ".data", "*.tsbuildinfo", "coverage"],
+        },
+      },
+    });
+    expect(res.status).toBe(200);
+
+    // Ce que fait le module au déclenchement d'un job (pi/buildfarm.ts) :
+    const resolved = resolveProjectBuildfarmConfig(loadBuildfarmConfig(), "pid-lie");
+    expect(resolved.enabled).toBe(true);
+    expect(resolved.commandes).toHaveLength(2);
+    expect(resolved.commandes!.map((c) => c.dossier)).toEqual(["Pi-Web/backend", "Pi-Web/frontend"]);
+    expect(resolved.exclusions).toContain("coverage");
+    // Un projet non configuré garde la détection + les exclusions par défaut.
+    const autre = resolveProjectBuildfarmConfig(loadBuildfarmConfig(), "pid-rich");
+    expect(autre.commandes).toBeNull();
+    expect(autre.exclusions).toEqual(["node_modules", ".git", "dist", ".data", "*.tsbuildinfo"]);
+  });
+
+  it("désactiver un seul projet : les autres restent actifs", async () => {
+    const res = await call("PUT", "/buildfarm", {
+      enabled: true,
+      projets: { "pid-rich": { enabled: false } },
+    });
+    expect(res.status).toBe(200);
+    const byId = Object.fromEntries(res.body.projects.map((p: any) => [p.id, p.enabled]));
+    expect(byId).toEqual({ "pid-rich": false, "pid-vide": true, "pid-lie": true });
+  });
+});

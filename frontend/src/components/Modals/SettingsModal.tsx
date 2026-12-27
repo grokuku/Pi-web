@@ -16,6 +16,7 @@ import { readDisplayDetailExpanded, writeDisplayDetailExpanded, subscribeDisplay
 import type { ResourceType } from "./settings/types";
 import ShortcutsTab from "./settings/ShortcutsTab";
 import SecurityTab from "./settings/SecurityTab";
+import BuildfarmTab from "./settings/BuildfarmTab";
 import LayoutTab from "./settings/LayoutTab";
 import ApiKeysTab from "./settings/ApiKeysTab";
 import ResourceSection from "./settings/ResourceSection";
@@ -66,7 +67,7 @@ interface McpConfigSummary {
   errors: string[];
 }
 
-type TabId = "models" | "extensions" | "analysis" | "general" | "images" | "memory" | "security" | "layout" | "api-keys" | "shortcuts";
+type TabId = "models" | "extensions" | "analysis" | "general" | "images" | "memory" | "security" | "buildfarm" | "layout" | "api-keys" | "shortcuts";
 
 // ── MCP (LECTURE SEULE) ────────────────────────────────
 // État affiché tel quel : serveurs déclarés dans ~/.pi/agent/mcp.json (lus par
@@ -539,6 +540,7 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
     { id: "images", icon: "🖼", label: t('settings.tabs.images') },
     { id: "memory", icon: <HolafIcon name="brain" size={14} />, label: t('settings.tabs.memory') },
     { id: "security", icon: <HolafIcon name="shield" size={14} />, label: t('settings.tabs.security') },
+    { id: "buildfarm", icon: <HolafIcon name="terminal" size={14} />, label: t('settings.tabs.buildfarm') },
     { id: "shortcuts", icon: <HolafIcon name="keyboard" size={14} />, label: t('settings.tabs.shortcuts') },
     { id: "layout", icon: "⊞", label: t('settings.tabs.layout') },
     { id: "api-keys", icon: "🔑", label: t('settings.tabs.apiKeys') },
@@ -1333,6 +1335,9 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
 
           {/* Security Tab */}
           {tab === "security" && <SecurityTab />}
+
+          {/* Buildfarm Tab — réglage de l'autotest en fond (aucun bouton « lancer ») */}
+          {tab === "buildfarm" && <BuildfarmTab />}
 
           {/* Shortcuts Tab */}
           {tab === "shortcuts" && <ShortcutsTab />}

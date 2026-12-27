@@ -70,6 +70,13 @@ export const ERROR_CODE_KEYS: Record<string, string> = {
   SETTINGS_ORIGINS_TOO_MANY: "error.server.settings.originsTooMany",
   SETTINGS_ISOLATION_INVALID: "error.server.settings.isolationInvalid",
   SETTINGS_ISOLATION_UNAVAILABLE: "error.server.settings.isolationUnavailable",
+  // Buildfarm (autotest en fond) — routes/settings.ts + routes/buildfarm-settings.ts
+  SETTINGS_BUILDFARM_INVALID: "error.server.settings.buildfarmInvalid",
+  SETTINGS_BUILDFARM_PROJECT_UNKNOWN: "error.server.settings.buildfarmProjectUnknown",
+  SETTINGS_BUILDFARM_TOO_MANY_STEPS: "error.server.settings.buildfarmTooManySteps",
+  SETTINGS_BUILDFARM_COMMAND_INVALID: "error.server.settings.buildfarmCommandInvalid",
+  SETTINGS_BUILDFARM_DOSSIER_INVALID: "error.server.settings.buildfarmDossierInvalid",
+  SETTINGS_BUILDFARM_EXCLUSIONS_INVALID: "error.server.settings.buildfarmExclusionsInvalid",
   SETTINGS_PROVIDER_MODEL_REQUIRED: "error.server.settings.providerModelRequired",
   SETTINGS_PROJECT_ID_REQUIRED: "error.server.settings.projectIdRequired",
   SETTINGS_THINKING_LEVEL_REQUIRED: "error.server.settings.thinkingLevelRequired",

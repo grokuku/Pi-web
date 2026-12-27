@@ -586,6 +586,70 @@ router.put("/isolation", (req: Request, res: Response) => {
   }
 });
 
+// ── Buildfarm — autotest en fond (LOT 3 : le réglage + son interface) ──
+// Config persistante : `.data/buildfarm.json` `{ enabled, projets: { <id>:
+// { enabled, commandes, exclusions } } }` (cf. pi/buildfarm.ts). Le module
+// RELIT ce fichier à chaque déclenchement (`loadBuildfarmConfig` dans
+// `enqueueBuildfarmRun`) : un PUT est donc pris en compte IMMÉDIATEMENT, sans
+// redémarrage (un job déjà lancé n'est pas touché).
+//
+// GET  /api/settings/buildfarm[?projectId=<id>] → config effective + DÉTECTION
+//      proposée par projet (l'UI affiche / confirme / corrige). `projectId`
+//      filtre la liste ; un id inconnu est REFUSÉ (jamais deviné).
+// PUT  /api/settings/buildfarm → validation stricte (erreurs en anglais +
+//      `code`), écriture du fichier, renvoie la même vue que le GET.
+// Aucun bouton « lancer » ici : l'autotest se demande à l'orchestrateur
+// (outils lancer_autotest / arreter_autotest, lot 1+2).
+
+router.get("/buildfarm", async (req: Request, res: Response) => {
+  try {
+    const { getAllProjects, getProject } = await import("../projects/manager.js");
+    const { loadBuildfarmConfig, detectBuildfarmCommands } = await import("../pi/buildfarm.js");
+    const { serializeBuildfarmSettings } = await import("./buildfarm-settings.js");
+    const projectId = typeof req.query.projectId === "string" ? req.query.projectId.trim() : "";
+    let projects = getAllProjects();
+    if (projectId) {
+      if (!getProject(projectId)) {
+        return res.status(400).json({
+          error: "unknown project id",
+          code: "SETTINGS_BUILDFARM_PROJECT_UNKNOWN",
+          details: { projectId },
+        });
+      }
+      projects = projects.filter((p) => p.id === projectId);
+    }
+    res.json(serializeBuildfarmSettings(loadBuildfarmConfig(), projects, detectBuildfarmCommands));
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.put("/buildfarm", async (req: Request, res: Response) => {
+  try {
+    const { getAllProjects } = await import("../projects/manager.js");
+    const { saveBuildfarmConfig, detectBuildfarmCommands } = await import("../pi/buildfarm.js");
+    const { serializeBuildfarmSettings, validateBuildfarmSettingsPayload } = await import(
+      "./buildfarm-settings.js"
+    );
+    const projects = getAllProjects();
+    const parsed = validateBuildfarmSettingsPayload(
+      req.body,
+      projects.map((p) => p.id),
+    );
+    if (!parsed.ok) {
+      return res.status(400).json({
+        error: parsed.error,
+        code: parsed.code,
+        ...(parsed.details !== undefined ? { details: parsed.details } : {}),
+      });
+    }
+    const saved = saveBuildfarmConfig(parsed.config);
+    res.json(serializeBuildfarmSettings(saved, projects, detectBuildfarmCommands));
+  } catch (e: any) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 // ── Concurrency config ──
 
 router.get("/concurrency", async (_req: Request, res: Response) => {

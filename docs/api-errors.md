@@ -103,7 +103,7 @@ ne sont pas traduites, l'interface les affiche telles quelles.
 | `AGENT_AUTH_HEADER_MISSING` | `Missing or invalid Authorization header. Use: Bearer <token>` | 401 |
 | `AGENT_TOKEN_INVALID` | `Invalid agent token` | 403 |
 
-### Réglages — `backend/src/routes/settings.ts`, `backend/src/routes/concurrency-validation.ts`
+### Réglages — `backend/src/routes/settings.ts`, `backend/src/routes/concurrency-validation.ts`, `backend/src/routes/buildfarm-settings.ts`
 
 | Code | Texte anglais (`error`) | HTTP |
 | --- | --- | --- |
@@ -115,6 +115,12 @@ ne sont pas traduites, l'interface les affiche telles quelles.
 | `SETTINGS_DOCKERHUB_LOGIN_FAILED` | `dockerhub_login_failed` | 400 |
 | `SETTINGS_ORIGINS_INVALID` | `invalid_origin_list` | 400 |
 | `SETTINGS_ORIGINS_TOO_MANY` | `too_many_origins` | 400 |
+| `SETTINGS_BUILDFARM_INVALID` | `invalid buildfarm setting` | 400 |
+| `SETTINGS_BUILDFARM_PROJECT_UNKNOWN` | `unknown project id` | 400 |
+| `SETTINGS_BUILDFARM_TOO_MANY_STEPS` | `too many buildfarm commands` | 400 |
+| `SETTINGS_BUILDFARM_COMMAND_INVALID` | `invalid buildfarm command` | 400 |
+| `SETTINGS_BUILDFARM_DOSSIER_INVALID` | `invalid buildfarm step folder` | 400 |
+| `SETTINGS_BUILDFARM_EXCLUSIONS_INVALID` | `invalid buildfarm exclusions` | 400 |
 | `SETTINGS_PROVIDER_MODEL_REQUIRED` | `provider and modelId required` | 400 |
 | `SETTINGS_PROJECT_ID_REQUIRED` | `projectId required` | 400 |
 | `SETTINGS_THINKING_LEVEL_REQUIRED` | `level is required` | 400 |
