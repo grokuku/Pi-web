@@ -121,6 +121,8 @@ ne sont pas traduites, l'interface les affiche telles quelles.
 | `SETTINGS_BUILDFARM_COMMAND_INVALID` | `invalid buildfarm command` | 400 |
 | `SETTINGS_BUILDFARM_DOSSIER_INVALID` | `invalid buildfarm step folder` | 400 |
 | `SETTINGS_BUILDFARM_EXCLUSIONS_INVALID` | `invalid buildfarm exclusions` | 400 |
+| `SETTINGS_BUILDFARM_TIMEOUT_INVALID` | `invalid buildfarm timeout` | 400 |
+| `SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID` | `invalid buildfarm step timeout` | 400 |
 | `SETTINGS_PROVIDER_MODEL_REQUIRED` | `provider and modelId required` | 400 |
 | `SETTINGS_PROJECT_ID_REQUIRED` | `projectId required` | 400 |
 | `SETTINGS_THINKING_LEVEL_REQUIRED` | `level is required` | 400 |

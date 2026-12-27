@@ -29,6 +29,16 @@ function viewFixture(overrides: any = {}) {
   return {
     enabled: true,
     maxSteps: 8,
+    timeoutSec: 1200,
+    stepTimeoutSec: 300,
+    timeoutDefaults: { timeoutSec: 1200, stepTimeoutSec: 300 },
+    timeoutBounds: {
+      timeoutMinSec: 60,
+      timeoutMaxSec: 7200,
+      stepTimeoutMinSec: 30,
+      stepTimeoutMaxSec: 3600,
+    },
+    timeoutEnvOverride: false,
     defaultExclusions: DEFAULT_EXCLUSIONS,
     projects: [
       {
@@ -82,6 +92,8 @@ function viewFromBody(body: any) {
   return {
     ...base,
     enabled: body.enabled,
+    ...(typeof body.timeoutSec === "number" ? { timeoutSec: body.timeoutSec } : {}),
+    ...(typeof body.stepTimeoutSec === "number" ? { stepTimeoutSec: body.stepTimeoutSec } : {}),
     projects: base.projects.map((p: any) => ({
       ...p,
       enabled: body.projets?.[p.id]?.enabled !== false && body.enabled !== false,
@@ -307,5 +319,74 @@ describe("BuildfarmTab — restriction par projet (workspace lié)", () => {
     const body = JSON.parse(String(putCalls(mock)[0][1].body));
     expect(body.projets["pid-a"].commandes).toBeUndefined();
     expect(body.projets["pid-a"].exclusions).toEqual(DEFAULT_EXCLUSIONS);
+  });
+});
+
+describe("BuildfarmTab — délais (délai max + délai par étape)", () => {
+  it("affiche les délais du serveur en minutes (20 min = 1200 s)", async () => {
+    stubFetch(viewFixture());
+    renderTab();
+    const timeout = (await screen.findByTestId("buildfarm-timeout-min")) as HTMLInputElement;
+    const step = screen.getByTestId("buildfarm-step-timeout-min") as HTMLInputElement;
+    await waitFor(() => expect(timeout.value).toBe("20"));
+    expect(step.value).toBe("5");
+    // Équivalent lisible en secondes
+    expect(screen.getAllByText(/that is 1200 s/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/that is 300 s/).length).toBeGreaterThan(0);
+  });
+
+  it("modifier les délais → PUT { timeoutSec, stepTimeoutSec } en SECONDES", async () => {
+    const mock = stubFetch(viewFixture());
+    renderTab();
+    const timeout = (await screen.findByTestId("buildfarm-timeout-min")) as HTMLInputElement;
+    await waitFor(() => expect(timeout.value).toBe("20"));
+
+    fireEvent.change(screen.getByTestId("buildfarm-timeout-min"), { target: { value: "10" } });
+    fireEvent.change(screen.getByTestId("buildfarm-step-timeout-min"), { target: { value: "3" } });
+    fireEvent.click(screen.getByTestId("buildfarm-save"));
+
+    await waitFor(() => expect(putCalls(mock)).toHaveLength(1));
+    const body = JSON.parse(String(putCalls(mock)[0][1].body));
+    expect(body.timeoutSec).toBe(600);
+    expect(body.stepTimeoutSec).toBe(180);
+    // La vue renvoyée par le serveur est réappliquée (round-trip écran → serveur → écran)
+    await waitFor(() => expect((screen.getByTestId("buildfarm-timeout-min") as HTMLInputElement).value).toBe("10"));
+  });
+
+  it("délai hors bornes → message d'erreur, AUCUN envoi", async () => {
+    const mock = stubFetch(viewFixture());
+    renderTab();
+    const timeout = (await screen.findByTestId("buildfarm-timeout-min")) as HTMLInputElement;
+    await waitFor(() => expect(timeout.value).toBe("20"));
+
+    fireEvent.change(screen.getByTestId("buildfarm-timeout-min"), { target: { value: "999" } });
+    fireEvent.click(screen.getByTestId("buildfarm-save"));
+    await waitFor(() =>
+      expect(screen.getByText(/Invalid timeout/i)).toBeTruthy(),
+    );
+    expect(putCalls(mock)).toHaveLength(0);
+  });
+
+  it("la variable d'environnement du serveur est signalée (elle reste prioritaire)", async () => {
+    stubFetch(viewFixture({ timeoutEnvOverride: true }));
+    renderTab();
+    await screen.findByTestId("buildfarm-timeout-min");
+    expect(screen.getByText(/PIWEB_BUILDFARM_TIMEOUT_MS/)).toBeTruthy();
+  });
+
+  it("un refus serveur sur le délai est AFFICHÉ (traduit par son code)", async () => {
+    stubFetch(viewFixture(), (body) => {
+      // Le serveur refuse (ici forcé pour vérifier l'affichage du code).
+      return jsonResponse(
+        { error: "invalid buildfarm timeout", code: "SETTINGS_BUILDFARM_TIMEOUT_INVALID" },
+        false,
+        400,
+      );
+    });
+    renderTab();
+    const timeout = (await screen.findByTestId("buildfarm-timeout-min")) as HTMLInputElement;
+    await waitFor(() => expect(timeout.value).toBe("20"));
+    fireEvent.click(screen.getByTestId("buildfarm-save"));
+    await waitFor(() => expect(screen.getByText(/invalid buildfarm timeout/i)).toBeTruthy());
   });
 });

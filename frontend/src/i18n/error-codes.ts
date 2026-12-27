@@ -77,6 +77,8 @@ export const ERROR_CODE_KEYS: Record<string, string> = {
   SETTINGS_BUILDFARM_COMMAND_INVALID: "error.server.settings.buildfarmCommandInvalid",
   SETTINGS_BUILDFARM_DOSSIER_INVALID: "error.server.settings.buildfarmDossierInvalid",
   SETTINGS_BUILDFARM_EXCLUSIONS_INVALID: "error.server.settings.buildfarmExclusionsInvalid",
+  SETTINGS_BUILDFARM_TIMEOUT_INVALID: "error.server.settings.buildfarmTimeoutInvalid",
+  SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID: "error.server.settings.buildfarmStepTimeoutInvalid",
   SETTINGS_PROVIDER_MODEL_REQUIRED: "error.server.settings.providerModelRequired",
   SETTINGS_PROJECT_ID_REQUIRED: "error.server.settings.projectIdRequired",
   SETTINGS_THINKING_LEVEL_REQUIRED: "error.server.settings.thinkingLevelRequired",

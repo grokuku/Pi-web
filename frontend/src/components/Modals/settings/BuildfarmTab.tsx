@@ -43,8 +43,26 @@ interface ProjectView {
 interface BuildfarmView {
   enabled: boolean;
   maxSteps: number;
+  /** Délai max d'un autotest (secondes). */
+  timeoutSec: number;
+  /** Limite par étape (secondes). */
+  stepTimeoutSec: number;
+  timeoutDefaults: { timeoutSec: number; stepTimeoutSec: number };
+  timeoutBounds: {
+    timeoutMinSec: number;
+    timeoutMaxSec: number;
+    stepTimeoutMinSec: number;
+    stepTimeoutMaxSec: number;
+  };
+  /** true : la variable d'env du serveur impose le délai max. */
+  timeoutEnvOverride: boolean;
   defaultExclusions: string[];
   projects: ProjectView[];
+}
+
+/** Secondes → minutes entières (l'interface parle en minutes, lisible). */
+function toMinutes(sec: number): number {
+  return Math.max(1, Math.round(sec / 60));
 }
 
 /** Édition locale d'un projet (brouillon avant « Enregistrer »). */
@@ -84,9 +102,29 @@ function parseView(data: any): BuildfarmView {
         detectionError: typeof p?.detectionError === "string" ? p.detectionError : null,
       }))
     : [];
+  const timeoutSec =
+    typeof data?.timeoutSec === "number" && data.timeoutSec > 0 ? data.timeoutSec : 1200;
+  const stepTimeoutSec =
+    typeof data?.stepTimeoutSec === "number" && data.stepTimeoutSec > 0 ? data.stepTimeoutSec : 300;
+  const b = data?.timeoutBounds ?? {};
+  const num = (value: any, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
   return {
     enabled: data?.enabled !== false,
     maxSteps: typeof data?.maxSteps === "number" && data.maxSteps > 0 ? data.maxSteps : 8,
+    timeoutSec,
+    stepTimeoutSec,
+    timeoutDefaults: {
+      timeoutSec: num(data?.timeoutDefaults?.timeoutSec, 1200),
+      stepTimeoutSec: num(data?.timeoutDefaults?.stepTimeoutSec, 300),
+    },
+    timeoutBounds: {
+      timeoutMinSec: num(b.timeoutMinSec, 60),
+      timeoutMaxSec: num(b.timeoutMaxSec, 7200),
+      stepTimeoutMinSec: num(b.stepTimeoutMinSec, 30),
+      stepTimeoutMaxSec: num(b.stepTimeoutMaxSec, 3600),
+    },
+    timeoutEnvOverride: data?.timeoutEnvOverride === true,
     defaultExclusions: Array.isArray(data?.defaultExclusions) ? data.defaultExclusions.map(String) : [],
     projects,
   };
@@ -123,11 +161,16 @@ function BuildfarmTab() {
   const [view, setView] = useState<BuildfarmView | null>(null);
   const [globalEnabled, setGlobalEnabled] = useState(true);
   const [edits, setEdits] = useState<ProjectEdit[]>([]);
+  // Délais : l'interface parle en MINUTES (lisible) ; le serveur en secondes.
+  const [timeoutMin, setTimeoutMin] = useState(20);
+  const [stepTimeoutMin, setStepTimeoutMin] = useState(5);
 
   const applyView = useCallback((next: BuildfarmView) => {
     setView(next);
     setGlobalEnabled(next.enabled);
     setEdits(editFromView(next));
+    setTimeoutMin(toMinutes(next.timeoutSec));
+    setStepTimeoutMin(toMinutes(next.stepTimeoutSec));
   }, []);
 
   const load = useCallback(async () => {
@@ -223,6 +266,23 @@ function BuildfarmTab() {
 
   const save = async () => {
     if (saving || !view) return;
+    // Bornes converties en minutes (l'utilisateur saisit des minutes entières).
+    const bounds = view.timeoutBounds;
+    const tMin = Math.max(Math.ceil(bounds.timeoutMinSec / 60), 1);
+    const tMax = Math.floor(bounds.timeoutMaxSec / 60);
+    const sMin = Math.max(Math.ceil(bounds.stepTimeoutMinSec / 60), 1);
+    const sMax = Math.floor(bounds.stepTimeoutMaxSec / 60);
+    if (
+      !Number.isInteger(timeoutMin) ||
+      timeoutMin < tMin ||
+      timeoutMin > tMax ||
+      !Number.isInteger(stepTimeoutMin) ||
+      stepTimeoutMin < sMin ||
+      stepTimeoutMin > sMax
+    ) {
+      setError(t("settings.buildfarm.timeoutInvalid"));
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -245,7 +305,12 @@ function BuildfarmTab() {
       const res = await fetch("/api/settings/buildfarm", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: globalEnabled, projets }),
+        body: JSON.stringify({
+          enabled: globalEnabled,
+          timeoutSec: timeoutMin * 60,
+          stepTimeoutSec: stepTimeoutMin * 60,
+          projets,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -300,6 +365,98 @@ function BuildfarmTab() {
               {!globalEnabled && (
                 <p className="text-[11px] text-hacker-warn">{t("settings.buildfarm.globalOffHint")}</p>
               )}
+
+              {/* Délais (globaux) : délai max d'un autotest + limite par étape */}
+              <div
+                data-testid="buildfarm-timeouts"
+                className="border border-hacker-border/60 bg-hacker-bg/30 p-3 space-y-2"
+              >
+                <div className="text-[11px] font-bold text-hacker-accent tracking-wider">
+                  {t("settings.buildfarm.timeoutsTitle")}
+                </div>
+                <div className="space-y-1 w-full">
+                  <label className="block text-[11px] text-hacker-text" htmlFor="buildfarm-timeout-min">
+                    {t("settings.buildfarm.timeoutLabel")}
+                  </label>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      id="buildfarm-timeout-min"
+                      type="number"
+                      min={Math.ceil((view?.timeoutBounds.timeoutMinSec ?? 60) / 60)}
+                      max={Math.floor((view?.timeoutBounds.timeoutMaxSec ?? 7200) / 60)}
+                      step={1}
+                      data-testid="buildfarm-timeout-min"
+                      value={Number.isFinite(timeoutMin) ? timeoutMin : ""}
+                      disabled={saving}
+                      onChange={(e) =>
+                        setTimeoutMin(e.target.value === "" ? NaN : Number(e.target.value))
+                      }
+                      className="input-hacker text-xs py-1.5 px-2 w-24 shrink-0"
+                    />
+                    <span className="text-[11px] text-hacker-text-dim">
+                      min{" "}
+                      {Number.isFinite(timeoutMin) ? (
+                        <span className="text-hacker-accent">
+                          — {t("settings.buildfarm.timeoutSecondsEquivalent", String(timeoutMin * 60))}
+                        </span>
+                      ) : null}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-hacker-text-dim">
+                    {t(
+                      "settings.buildfarm.timeoutHint",
+                      String(Math.ceil((view?.timeoutBounds.timeoutMinSec ?? 60) / 60)),
+                      String(Math.floor((view?.timeoutBounds.timeoutMaxSec ?? 7200) / 60)),
+                      String(Math.round((view?.timeoutDefaults.timeoutSec ?? 1200) / 60)),
+                    )}
+                  </p>
+                  {view?.timeoutEnvOverride && (
+                    <p className="text-[10px] text-hacker-warn">
+                      {t("settings.buildfarm.timeoutEnvOverride")}
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-1 w-full pt-2 border-t border-hacker-border/30">
+                  <label
+                    className="block text-[11px] text-hacker-text"
+                    htmlFor="buildfarm-step-timeout-min"
+                  >
+                    {t("settings.buildfarm.stepTimeoutLabel")}
+                  </label>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      id="buildfarm-step-timeout-min"
+                      type="number"
+                      min={Math.ceil((view?.timeoutBounds.stepTimeoutMinSec ?? 30) / 60)}
+                      max={Math.floor((view?.timeoutBounds.stepTimeoutMaxSec ?? 3600) / 60)}
+                      step={1}
+                      data-testid="buildfarm-step-timeout-min"
+                      value={Number.isFinite(stepTimeoutMin) ? stepTimeoutMin : ""}
+                      disabled={saving}
+                      onChange={(e) =>
+                        setStepTimeoutMin(e.target.value === "" ? NaN : Number(e.target.value))
+                      }
+                      className="input-hacker text-xs py-1.5 px-2 w-24 shrink-0"
+                    />
+                    <span className="text-[11px] text-hacker-text-dim">
+                      min{" "}
+                      {Number.isFinite(stepTimeoutMin) ? (
+                        <span className="text-hacker-accent">
+                          — {t("settings.buildfarm.timeoutSecondsEquivalent", String(stepTimeoutMin * 60))}
+                        </span>
+                      ) : null}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-hacker-text-dim">
+                    {t(
+                      "settings.buildfarm.stepTimeoutHint",
+                      String(Math.ceil((view?.timeoutBounds.stepTimeoutMinSec ?? 30) / 60)),
+                      String(Math.floor((view?.timeoutBounds.stepTimeoutMaxSec ?? 3600) / 60)),
+                      String(Math.round((view?.timeoutDefaults.stepTimeoutSec ?? 300) / 60)),
+                    )}
+                  </p>
+                </div>
+              </div>
 
               {edits.length === 0 ? (
                 <div className="text-xs text-hacker-text-dim py-2">{t("settings.buildfarm.noProjects")}</div>

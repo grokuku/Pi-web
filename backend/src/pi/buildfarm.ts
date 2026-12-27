@@ -9,17 +9,31 @@
  * 0 jeton LLM, 1 job par projet, rapport relu et livré dans le fil du projet.
  *
  * MÉCANIQUE (recette éprouvée le 2026-12-18)
- *  - SNAPSHOT : `tar --exclude=<exclusions>` du projet → `/var/tmp/pi-bf-<n>`,
- *    `mkdir .data`, puis `node_modules` en « dossier local + 1 lien par entrée »
- *    (sauf `.vite`, `.vite-temp`, `.cache` : caches qui écriraient dans le vrai
- *    node_modules) ;
+ *  - SNAPSHOT : `tar --exclude=<exclusions>` du projet → `<tmp du projet>/.
+ *    bf-snap-<n>-<pid>` — dans le `/tmp` DU PROJET (`/var/tmp/pi-web-iso/<id>`
+ *    côté hôte = DISQUE, persistant), JAMAIS dans `/var/tmp` sous isolation
+ *    (tmpfs = RAM, partagé avec les suites de tests : elles y supprimaient le
+ *    snapshot en cours de route ⇒ faux ROUGE). `mkdir .data`, puis
+ *    `node_modules` en « dossier local + 1 lien par entrée » (sauf `.vite`,
+ *    `.vite-temp`, `.cache` : caches qui écriraient dans le vrai node_modules) ;
+ *    le code de sortie du `tar` ET la présence du dossier de chaque étape sont
+ *    contrôlés : copie ratée ⇒ rapport `ERREUR`, jamais un faux ROUGE ;
  *  - EXÉCUTION : tests + `tsc` dans **UNE SEULE commande** de bac à sable
  *    (`buildBwrapArgv`, utils/isolation.ts) — obligatoire : sous isolation,
  *    `/var/tmp` est un tmpfs PRIVÉ PAR INVOCATION, un snapshot laissé par un
  *    appel précédent n'existe plus ;
  *  - RAPPORT : écrit par le script dans `/tmp` du projet = `/var/tmp/pi-web-iso/
  *    <projectId>` côté hôte (PERSISTANT), relu par le backend après la sortie du
- *    process (`report.txt` + `step-<i>.log`) ;
+ *    process (`report.txt` + `step-<i>.log`). Le script écrit aussi `plan.txt`
+ *    (étapes prévues + délais) AVANT le snapshot et `progress.txt` (début / fin
+ *    de chaque étape) : un job tué par le délai max rend donc un rapport qui
+ *    dit CE QUI ÉTAIT PRÉVU et OÙ ça s'est arrêté (jamais un ERREUR muet) ;
+ *  - DÉLAIS : chaque étape a sa propre limite (`timeout --kill-after=5 -s TERM`
+ *    dans le script, défaut 300 s) — étape trop longue ⇒ marquée « délai
+ *    dépassé » et les suivantes tournent quand même ; le délai MAX du job
+ *    (défaut 1200 s, réglable dans `.data/buildfarm.json` champ `timeoutSec`,
+ *    surchargeable par `PIWEB_BUILDFARM_TIMEOUT_MS`) reste le garde-fou :
+ *    atteint, le backend tue la commande entière ;
  *  - SNAPSHOT : supprimé si VERT, conservé (copié dans `/tmp`) si ROUGE.
  *
  * DÉCLENCHEURS
@@ -45,6 +59,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
   type Dirent,
@@ -68,8 +83,21 @@ const DATA_DIR = path.join(__dirname, "..", "..", "..", ".data");
 export const BUILDFARM_CONFIG_ENV = "PIWEB_BUILDFARM_CONFIG";
 /** Variable d'environnement surchargeant le délai max d'un job (ms). */
 export const BUILDFARM_TIMEOUT_ENV = "PIWEB_BUILDFARM_TIMEOUT_MS";
+/** Variable d'environnement surchargeant la limite PAR ÉTAPE (ms). */
+export const BUILDFARM_STEP_TIMEOUT_ENV = "PIWEB_BUILDFARM_STEP_TIMEOUT_MS";
 /** Délai max d'un job complet (snapshot + tests + tsc). */
 export const BUILDFARM_TIMEOUT_MS = 20 * 60_000;
+/** Limite par défaut d'UNE étape (surchargée par le réglage puis par l'env). */
+export const BUILDFARM_STEP_TIMEOUT_MS = 5 * 60_000;
+/** Bornes du délai max d'un job, en SECONDES (réglage `timeoutSec`). */
+export const BUILDFARM_TIMEOUT_MIN_S = 60;
+export const BUILDFARM_TIMEOUT_MAX_S = 7200;
+/** Bornes de la limite par étape, en SECONDES (réglage `stepTimeoutSec`). */
+export const BUILDFARM_STEP_TIMEOUT_MIN_S = 30;
+export const BUILDFARM_STEP_TIMEOUT_MAX_S = 3600;
+/** Délai max par défaut (s) et limite par étape par défaut (s). */
+export const BUILDFARM_TIMEOUT_DEFAULT_S = Math.round(BUILDFARM_TIMEOUT_MS / 1000);
+export const BUILDFARM_STEP_TIMEOUT_DEFAULT_S = Math.round(BUILDFARM_STEP_TIMEOUT_MS / 1000);
 /** Nombre maximum d'étapes retenues par la détection. */
 export const MAX_STEPS = 8;
 /** Taille maximale gardée d'un journal d'étape (octets, on garde la FIN). */
@@ -121,7 +149,18 @@ export interface BuildfarmProjectConfig {
 export interface BuildfarmConfig {
   /** Interrupteur GLOBAL (défaut : true). */
   enabled: boolean;
+  /** Délai max d'un job complet (secondes). Absent ⇒ défaut (1200 s). */
+  timeoutSec?: number;
+  /** Limite d'UNE étape (secondes). Absent ⇒ défaut (300 s). */
+  stepTimeoutSec?: number;
   projets: Record<string, BuildfarmProjectConfig>;
+}
+
+/** Un entier dans les bornes (sinon `null`). */
+function intInRange(value: unknown, min: number, max: number): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max
+    ? value
+    : null;
 }
 
 /** Chemin du fichier de réglage (surchargeable pour les tests). */
@@ -178,7 +217,45 @@ export function normalizeBuildfarmConfig(raw: unknown): BuildfarmConfig {
     }
     projets[id] = entry;
   }
-  return { enabled: src.enabled !== false, projets };
+  return { enabled: src.enabled !== false, ...timeoutFields(src), projets };
+}
+
+/** Champs de délai d'un JSON arbitraire (hors bornes ⇒ ignorés, jamais d'exception). */
+function timeoutFields(src: Record<string, unknown>): { timeoutSec?: number; stepTimeoutSec?: number } {
+  const timeoutSec = intInRange(src.timeoutSec, BUILDFARM_TIMEOUT_MIN_S, BUILDFARM_TIMEOUT_MAX_S);
+  const stepTimeoutSec = intInRange(
+    src.stepTimeoutSec,
+    BUILDFARM_STEP_TIMEOUT_MIN_S,
+    BUILDFARM_STEP_TIMEOUT_MAX_S,
+  );
+  return {
+    ...(timeoutSec !== null ? { timeoutSec } : {}),
+    ...(stepTimeoutSec !== null ? { stepTimeoutSec } : {}),
+  };
+}
+
+/** Délais EFFECTIFS d'un réglage (défauts appliqués si absents). */
+export function resolveBuildfarmTimeouts(config: BuildfarmConfig): {
+  timeoutSec: number;
+  stepTimeoutSec: number;
+} {
+  const timeoutSec = intInRange(config?.timeoutSec, BUILDFARM_TIMEOUT_MIN_S, BUILDFARM_TIMEOUT_MAX_S);
+  const stepTimeoutSec = intInRange(
+    config?.stepTimeoutSec,
+    BUILDFARM_STEP_TIMEOUT_MIN_S,
+    BUILDFARM_STEP_TIMEOUT_MAX_S,
+  );
+  return {
+    timeoutSec: timeoutSec ?? BUILDFARM_TIMEOUT_DEFAULT_S,
+    stepTimeoutSec: stepTimeoutSec ?? BUILDFARM_STEP_TIMEOUT_DEFAULT_S,
+  };
+}
+
+/** Le délai global est-il imposé par la variable d'environnement (prioritaire) ? */
+export function buildfarmTimeoutEnvOverride(): boolean {
+  const raw = process.env[BUILDFARM_TIMEOUT_ENV]?.trim();
+  const n = raw ? Number.parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) && n > 0;
 }
 
 /** Écrit le réglage (lot 3 : PUT /api/settings/buildfarm). */
@@ -310,13 +387,23 @@ export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection
 
     if (pkg) {
       if (/vitest/.test(testScript) || vitestConfig || hasDep(pkg, "vitest")) {
-        push({ name: `${label} tests (vitest)`, cwd: dir, cmd: "npx vitest run --reporter=dot --maxWorkers=4" });
+        // `--no-install` : JAMAIS de téléchargement d'un paquet par npx (un
+        // `tsc` absent du node_modules lié ferait installer le faux `tsc@2.0.4`).
+        push({
+          name: `${label} tests (vitest)`,
+          cwd: dir,
+          cmd: "npx --no-install vitest run --reporter=dot --maxWorkers=4",
+        });
       } else if (testScript && !/no test specified/i.test(testScript)) {
-        push({ name: `${label} tests (npm)`, cwd: dir, cmd: "npm test --silent" });
+        // Repli `npm test`. `CI=1` : les lanceurs connus (vitest, jest, mocha)
+        // ne passent pas en mode « watch » (un script watch ne finit JAMAIS).
+        // Si le script reste bloquant, la limite PAR ÉTAPE le tue (voir
+        // STEPLIM dans le script).
+        push({ name: `${label} tests (npm)`, cwd: dir, cmd: "CI=1 npm test --silent" });
       }
     }
     if (existsSync(path.join(abs, "tsconfig.json"))) {
-      push({ name: `${label} tsc`, cwd: dir, cmd: "npx tsc --noEmit -p ." });
+      push({ name: `${label} tsc`, cwd: dir, cmd: "npx --no-install tsc --noEmit -p ." });
     }
   }
 
@@ -361,16 +448,39 @@ export interface BuildfarmRunSpec {
   reportDir: string;
   keepDir: string;
   snapshotDir: string;
+  /** Limite d'UNE étape (secondes). 0/absent ⇒ défaut (300 s). */
+  stepTimeoutSec?: number;
+  /** Délai max du job (secondes) — recopié dans le rapport (garde-fou : le backend). */
+  timeoutSec?: number;
 }
 
 /**
- * Script shell de tout un job : snapshot → liens node_modules → étapes →
- * rapport. UNE SEULE commande (obligatoire : sous isolation, `/var/tmp` est un
+ * Script shell de tout un job : PLAN → snapshot → liens node_modules → étapes
+ * → rapport. UNE SEULE commande (obligatoire : sous isolation, `/var/tmp` est un
  * tmpfs privé par invocation). PURE — testable sans rien exécuter.
+ *
+ * TROIS fichiers dans `reportDir` :
+ *  - `plan.txt`  : écrit AVANT TOUT (étapes prévues, délais). Un job tué par le
+ *    délai max laisse donc de quoi dire CE QUI ÉTAIT PRÉVU et OÙ ça s'arrêtait ;
+ *  - `progress.txt` : ajouté étape par étape (début / fin / état) — même rôle ;
+ *  - `report.txt` : rapport final (inchangé pour un job allé au bout).
+ *
+ * CHAQUE ÉTAPE a sa propre limite (`timeout --kill-after=5 -s TERM <s> …`) :
+ * une étape trop longue est marquée « délai dépassé » et les suivantes
+ * tournent quand même (sauf si le délai max du job est atteint, lui, tué par
+ * le backend).
  */
 export function buildBuildfarmScript(spec: BuildfarmRunSpec): string {
   const lines: string[] = [];
   const root = shQuote(spec.root);
+  const stepLimitS =
+    typeof spec.stepTimeoutSec === "number" && Number.isFinite(spec.stepTimeoutSec) && spec.stepTimeoutSec > 0
+      ? Math.floor(spec.stepTimeoutSec)
+      : BUILDFARM_STEP_TIMEOUT_DEFAULT_S;
+  const jobTimeoutS =
+    typeof spec.timeoutSec === "number" && Number.isFinite(spec.timeoutSec) && spec.timeoutSec > 0
+      ? Math.floor(spec.timeoutSec)
+      : BUILDFARM_TIMEOUT_DEFAULT_S;
 
   lines.push("set -u");
   lines.push("set -o pipefail");
@@ -378,10 +488,40 @@ export function buildBuildfarmScript(spec: BuildfarmRunSpec): string {
   lines.push(`SNAP=${shQuote(spec.snapshotDir)}`);
   lines.push(`KEEP=${shQuote(spec.keepDir)}`);
   lines.push(`LOGMAX=${STEP_LOG_MAX_BYTES}`);
+  lines.push(`STEPLIM=${stepLimitS}`);
   lines.push('mkdir -p "$REPORT" 2>/dev/null || { echo "buildfarm: report dir not writable" >&2; exit 1; }');
-  lines.push('rm -f "$REPORT/report.txt" 2>/dev/null');
+  lines.push('rm -f "$REPORT/report.txt" "$REPORT/plan.txt" "$REPORT/progress.txt" 2>/dev/null');
   lines.push('for f in "$REPORT"/step-*.log; do [ -e "$f" ] && rm -f "$f"; done');
   lines.push("t0=$(date +%s)");
+  // La limite par étape suppose `timeout` (coreutils). Absent ⇒ on le DIT dans
+  // le rapport (aucune limite par étape, le délai max du job reste le garde-fou).
+  lines.push('if [ "$STEPLIM" -gt 0 ] && command -v timeout >/dev/null 2>&1; then STEPLOCK=1; else STEPLOCK=0; fi');
+  lines.push("runstep() {");
+  lines.push('  if [ "$STEPLOCK" -eq 1 ]; then');
+  lines.push('    timeout --kill-after=5 -s TERM "$STEPLIM" "$@"');
+  lines.push("  else");
+  lines.push('    "$@"');
+  lines.push("  fi");
+  lines.push("}");
+
+  // 0. PLAN — écrit AVANT le snapshot : même un job tué (délai max, arrêt) dit
+  //    quelles étapes étaient prévues et laquelle était en cours.
+  lines.push("{");
+  lines.push('  echo "version=1"');
+  lines.push(`  echo "project_id=${safeField(spec.projectId)}"`);
+  lines.push(`  echo "label=${safeField(spec.label)}"`);
+  lines.push(`  echo "run_number=${spec.runNumber}"`);
+  lines.push('  echo "started_epoch=$t0"');
+  lines.push(`  echo "timeout_s=${jobTimeoutS}"`);
+  lines.push(`  echo "step_timeout_s=${stepLimitS}"`);
+  lines.push('  echo "step_timeout_active=$STEPLOCK"');
+  lines.push(`  echo "steps=${spec.steps.length}"`);
+  spec.steps.forEach((step, i) => {
+    lines.push(`  echo "step.${i}.name=${safeField(step.name)}"`);
+    lines.push(`  echo "step.${i}.cwd=${safeField(step.cwd)}"`);
+    lines.push(`  echo "step.${i}.cmd=${safeField(step.cmd)}"`);
+  });
+  lines.push('} > "$REPORT/plan.txt"');
 
   // 1. Snapshot (les liens symboliques sont DÉRÉFÉRENCÉS : un projet LIÉ —
   //    workspace de symlinks — doit être copié pour de vrai, sinon les tests
@@ -391,9 +531,52 @@ export function buildBuildfarmScript(spec: BuildfarmRunSpec): string {
   lines.push(
     `tar -C ${root} -cf - -h ${excludes} . 2>"$REPORT/snapshot.err" | tar -C "$SNAP" -xf - 2>>"$REPORT/snapshot.err"`,
   );
-  lines.push('if [ -z "$(ls -A "$SNAP" 2>/dev/null)" ]; then');
-  lines.push('  { echo "version=1"; echo "verdict=ERREUR"; echo "error=snapshot-failed"; echo "duration_s=0"; echo "steps=0"; } > "$REPORT/report.txt"');
-  lines.push("  exit 1");
+  // ⚠️ Le code de sortie du tar EST contrôlé (`set -o pipefail` + TARRC) : une
+  //    copie ratée ou partielle doit donner un rapport ERREUR explicite, jamais
+  //    un ROUGE (les étapes tourneraient sur un arbre incomplet).
+  lines.push("TARRC=$?");
+  lines.push('BFERR=""');
+  lines.push('if [ "$TARRC" -ne 0 ] || [ -z "$(ls -A "$SNAP" 2>/dev/null)" ]; then');
+  lines.push("  DETAIL=$(tail -n 1 \"$REPORT/snapshot.err\" 2>/dev/null | tr -d '\\r\\n\"' | cut -c1-160)");
+  lines.push('  BFERR="snapshot-failed: copie du projet en échec (tar code $TARRC)${DETAIL:+ : $DETAIL}"');
+  lines.push("fi");
+  // Contrôle d'arbre COMPLET : le dossier de chaque étape doit exister dans la
+  // copie (sinon un `cd` raté passerait pour un test rouge).
+  const stepDirs = Array.from(
+    new Set(spec.steps.map((s) => (s.cwd || ".").replace(/^\.\//, "")).filter((d) => d !== ".")),
+  );
+  if (stepDirs.length > 0) {
+    lines.push('if [ -z "$BFERR" ]; then');
+    lines.push('  MISSING=""');
+    for (const dir of stepDirs) lines.push(`  [ -d "$SNAP/${dir}" ] || MISSING="$MISSING ${dir}"`);
+    lines.push('  [ -n "$MISSING" ] && BFERR="snapshot-incomplete: dossier absent de la copie :$MISSING"');
+    lines.push("fi");
+  }
+  lines.push('if [ -n "$BFERR" ]; then');
+  lines.push("  {");
+  lines.push('    echo "version=1"');
+  lines.push(`    echo "project_id=${safeField(spec.projectId)}"`);
+  lines.push(`    echo "label=${safeField(spec.label)}"`);
+  lines.push(`    echo "run_number=${spec.runNumber}"`);
+  lines.push('    echo "duration_s=0"');
+  lines.push(`    echo "timeout_s=${jobTimeoutS}"`);
+  lines.push(`    echo "step_timeout_s=${stepLimitS}"`);
+  lines.push('    echo "step_timeout_active=$STEPLOCK"');
+  // Les étapes PRÉVUES sont listées (état « planned ») : un rapport ERREUR ne
+  // doit jamais être muet sur ce que le job devait faire.
+  lines.push(`    echo "steps=${spec.steps.length}"`);
+  spec.steps.forEach((step, i) => {
+    lines.push(`    echo "step.${i}.name=${safeField(step.name)}"`);
+    lines.push(`    echo "step.${i}.cwd=${safeField(step.cwd)}"`);
+    lines.push(`    echo "step.${i}.cmd=${safeField(step.cmd)}"`);
+    lines.push(`    echo "step.${i}.state=planned"`);
+  });
+  lines.push('    echo "verdict=ERREUR"');
+  lines.push('    echo "error=$BFERR"');
+  lines.push('  } > "$REPORT/report.txt"');
+  lines.push('  echo "$BFERR" >&2');
+  lines.push('  rm -rf "$SNAP" 2>/dev/null');
+  lines.push('  exit 1');
   lines.push("fi");
   lines.push('mkdir -p "$SNAP/.data" 2>/dev/null || true');
 
@@ -417,10 +600,23 @@ export function buildBuildfarmScript(spec: BuildfarmRunSpec): string {
   }
 
   // 3. Étapes (tests + tsc) — la sortie de chacune va dans son journal.
+  //    CHAQUE étape a sa propre limite (`runstep` = `timeout --kill-after=5`).
+  //    Une étape en délai dépassé ne bloque pas les suivantes : le job continue.
   spec.steps.forEach((step, i) => {
     const cwdExpr = step.cwd && step.cwd !== "." ? `"$SNAP/${step.cwd}"` : '"$SNAP"';
-    lines.push(`( cd ${cwdExpr} && bash -c ${shQuote(step.cmd)} ) > "$REPORT/step-${i}.log" 2>&1`);
+    lines.push(`ts${i}=$(date +%s)`);
+    lines.push(`echo "step.${i}.start=$ts${i}" >> "$REPORT/progress.txt"`);
+    lines.push(`( cd ${cwdExpr} && runstep bash -c ${shQuote(step.cmd)} ) > "$REPORT/step-${i}.log" 2>&1`);
     lines.push(`c${i}=$?`);
+    lines.push(`el${i}=$(( $(date +%s) - ts${i} ))`);
+    lines.push(`to${i}=0`);
+    lines.push(`if [ "$c${i}" -eq 124 ]; then to${i}=1`);
+    lines.push(
+      `elif [ "$STEPLIM" -gt 0 ] && [ "$c${i}" -eq 137 ] && [ "$el${i}" -ge "$STEPLIM" ]; then to${i}=1`,
+    );
+    lines.push("fi");
+    lines.push(`st${i}=done; [ "$c${i}" -eq 0 ] || st${i}=failed; [ "$to${i}" -eq 1 ] && st${i}=timeout`);
+    lines.push(`{ echo "step.${i}.exit=$c${i}"; echo "step.${i}.duration_s=$el${i}"; echo "step.${i}.state=$st${i}"; [ "$to${i}" -eq 1 ] && echo "step.${i}.timeout=1"; } >> "$REPORT/progress.txt"`);
     // Journal borné : on garde la FIN (le résumé vitest/tsc y est).
     lines.push(
       `if [ -f "$REPORT/step-${i}.log" ] && [ "$(wc -c < "$REPORT/step-${i}.log" 2>/dev/null || echo 0)" -gt "$LOGMAX" ]; then ` +
@@ -439,16 +635,23 @@ export function buildBuildfarmScript(spec: BuildfarmRunSpec): string {
   lines.push(`  echo "label=${safeField(spec.label)}"`);
   lines.push(`  echo "run_number=${spec.runNumber}"`);
   lines.push('  echo "duration_s=$((t1-t0))"');
+  lines.push(`  echo "timeout_s=${jobTimeoutS}"`);
+  lines.push(`  echo "step_timeout_s=${stepLimitS}"`);
+  lines.push('  echo "step_timeout_active=$STEPLOCK"');
   lines.push(`  echo "steps=${spec.steps.length}"`);
   spec.steps.forEach((step, i) => {
     lines.push(`  echo "step.${i}.name=${safeField(step.name)}"`);
     lines.push(`  echo "step.${i}.cwd=${safeField(step.cwd)}"`);
     lines.push(`  echo "step.${i}.cmd=${safeField(step.cmd)}"`);
+    lines.push(`  echo "step.${i}.state=$st${i}"`);
     lines.push(`  echo "step.${i}.exit=$c${i}"`);
+    lines.push(`  echo "step.${i}.duration_s=$el${i}"`);
   });
   lines.push('  if [ "$FAILED" -eq 0 ]; then echo "verdict=VERT"; else echo "verdict=ROUGE"; fi');
   lines.push('} > "$REPORT/report.txt"');
-  lines.push('if [ "$FAILED" -eq 0 ]; then rm -rf "$SNAP" 2>/dev/null; echo "snapshot=" >> "$REPORT/report.txt"; else rm -rf "$KEEP" 2>/dev/null; if cp -a "$SNAP" "$KEEP" 2>/dev/null; then echo "snapshot=$KEEP" >> "$REPORT/report.txt"; else echo "snapshot=" >> "$REPORT/report.txt"; fi; rm -rf "$SNAP" 2>/dev/null; fi');
+  // ROUGE : le snapshot est DÉPLACÉ (même système de fichiers : `mv` au lieu
+  // d'une copie complète) vers le dossier conservé.
+  lines.push('if [ "$FAILED" -eq 0 ]; then rm -rf "$SNAP" 2>/dev/null; echo "snapshot=" >> "$REPORT/report.txt"; else rm -rf "$KEEP" 2>/dev/null; if mv "$SNAP" "$KEEP" 2>/dev/null; then echo "snapshot=$KEEP" >> "$REPORT/report.txt"; else echo "snapshot=" >> "$REPORT/report.txt"; fi; fi');
   lines.push('exit "$FAILED"');
 
   return lines.join("\n");
@@ -464,6 +667,14 @@ export interface BuildfarmStepResult {
   cmd: string;
   exit: number;
   log: string;
+  /** false : l'étape n'a JAMAIS démarré (job arrêté, copie ratée…). Absent = démarrée. */
+  started?: boolean;
+  /** true : l'étape a dépassé sa PROPRE limite (délai par étape). */
+  timedOut?: boolean;
+  /** true : étape commencée mais jamais terminée (job interrompu ou tué). */
+  interrupted?: boolean;
+  /** Durée de l'étape (secondes), quand elle a tourné. */
+  durationS?: number;
 }
 
 export interface BuildfarmReport {
@@ -477,6 +688,46 @@ export interface BuildfarmReport {
   snapshot: string | null;
   /** Cause technique (ERREUR : snapshot impossible, rapport illisible…). */
   error: string | null;
+  /** Délai max accordé au job (secondes), 0 si inconnu. */
+  timeoutS?: number;
+  /** Limite par étape (secondes), 0 si aucune. */
+  stepTimeoutS?: number;
+  /** false : la limite par étape n'a PAS pu être appliquée (`timeout` absent). */
+  stepTimeoutActive?: boolean;
+}
+
+/** Champs clé=valeur d'un fichier du rapport (lignes `clé=valeur`). */
+function parseReportFields(text: string): Map<string, string> {
+  const fields = new Map<string, string>();
+  for (const line of String(text || "").split("\n")) {
+    const idx = line.indexOf("=");
+    if (idx <= 0) continue;
+    fields.set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
+  }
+  return fields;
+}
+
+/** Lit un entier de champ (undefined si absent/invalide). */
+function fieldInt(fields: Map<string, string>, key: string): number | undefined {
+  const raw = fields.get(key);
+  if (raw === undefined || raw === "") return undefined;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/** Limite par étape déclarée (0 si aucune) et son application effective. */
+function timeoutMeta(fields: Map<string, string>): Pick<
+  BuildfarmReport,
+  "timeoutS" | "stepTimeoutS" | "stepTimeoutActive"
+> {
+  const timeoutS = fieldInt(fields, "timeout_s");
+  const stepTimeoutS = fieldInt(fields, "step_timeout_s");
+  const active = fields.get("step_timeout_active");
+  return {
+    ...(timeoutS !== undefined && timeoutS > 0 ? { timeoutS } : {}),
+    ...(stepTimeoutS !== undefined && stepTimeoutS >= 0 ? { stepTimeoutS } : {}),
+    ...(active === "0" || active === "1" ? { stepTimeoutActive: active === "1" } : {}),
+  };
 }
 
 /** Parse `report.txt` (clé=valeur) + journaux d'étapes. PURE (I/O par l'appelant). */
@@ -484,12 +735,7 @@ export function parseBuildfarmReport(
   reportText: string,
   readStepLog?: (index: number) => string,
 ): BuildfarmReport {
-  const fields = new Map<string, string>();
-  for (const line of String(reportText || "").split("\n")) {
-    const idx = line.indexOf("=");
-    if (idx <= 0) continue;
-    fields.set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
-  }
+  const fields = parseReportFields(reportText);
   const verdictRaw = fields.get("verdict") || "";
   const verdict: BuildfarmVerdict =
     verdictRaw === "VERT" || verdictRaw === "ROUGE" ? verdictRaw : "ERREUR";
@@ -498,20 +744,29 @@ export function parseBuildfarmReport(
   for (let i = 0; i < stepCount; i++) {
     const name = fields.get(`step.${i}.name`);
     if (name === undefined) continue;
-    const exit = Number.parseInt(fields.get(`step.${i}.exit`) || "1", 10);
+    const state = fields.get(`step.${i}.state`) || "";
+    const exitRaw = fields.get(`step.${i}.exit`);
+    let exit = exitRaw === undefined || exitRaw === "" ? NaN : Number.parseInt(exitRaw, 10);
+    if (!Number.isFinite(exit)) exit = state === "planned" ? -1 : 1;
     let log = "";
     try {
       log = readStepLog ? String(readStepLog(i) ?? "") : "";
     } catch {
       log = "";
     }
-    steps.push({
+    const step: BuildfarmStepResult = {
       name,
       cwd: fields.get(`step.${i}.cwd`) || ".",
       cmd: fields.get(`step.${i}.cmd`) || "",
-      exit: Number.isFinite(exit) ? exit : 1,
+      exit,
       log: log.length > STEP_LOG_MAX_CHARS ? log.slice(-STEP_LOG_MAX_CHARS) : log,
-    });
+    };
+    if (state === "planned") step.started = false;
+    if (state === "interrupted") step.interrupted = true;
+    if (state === "timeout" || fields.get(`step.${i}.timeout`) === "1") step.timedOut = true;
+    const dur = fieldInt(fields, `step.${i}.duration_s`);
+    if (dur !== undefined && dur >= 0) step.durationS = dur;
+    steps.push(step);
   }
   return {
     verdict,
@@ -522,6 +777,73 @@ export function parseBuildfarmReport(
     steps,
     snapshot: fields.get("snapshot") || null,
     error: fields.get("error") || null,
+    ...timeoutMeta(fields),
+  };
+}
+
+/**
+ * Rapport d'un job INTERROMPU (délai max du job, arrêt, rapport absent) :
+ * reconstitué depuis `plan.txt` (étapes PRÉVUES) et `progress.txt` (celles qui
+ * ont démarré / fini). But : un rapport ERREUR ne doit jamais être muet — il
+ * dit ce que le job devait faire et où il s'est arrêté. PURE.
+ */
+export function buildInterruptedBuildfarmReport(input: {
+  planText: string;
+  progressText: string;
+  error: string;
+  readStepLog?: (index: number) => string;
+  /** Horodatage courant (secondes epoch) — injecté par les tests. */
+  nowS?: number;
+}): BuildfarmReport {
+  const plan = parseReportFields(input.planText);
+  const prog = parseReportFields(input.progressText);
+  const stepCount = Number.parseInt(plan.get("steps") || "0", 10) || 0;
+  const steps: BuildfarmStepResult[] = [];
+  for (let i = 0; i < stepCount; i++) {
+    const name = plan.get(`step.${i}.name`);
+    if (name === undefined) continue;
+    let log = "";
+    try {
+      log = input.readStepLog ? String(input.readStepLog(i) ?? "") : "";
+    } catch {
+      log = "";
+    }
+    const state = prog.get(`step.${i}.state`) || "";
+    const exit = fieldInt(prog, `step.${i}.exit`);
+    const step: BuildfarmStepResult = {
+      name,
+      cwd: plan.get(`step.${i}.cwd`) || ".",
+      cmd: plan.get(`step.${i}.cmd`) || "",
+      exit: exit ?? -1,
+      log: log.length > STEP_LOG_MAX_CHARS ? log.slice(-STEP_LOG_MAX_CHARS) : log,
+    };
+    if (state === "done" || state === "failed" || state === "timeout") {
+      if (state === "timeout" || prog.get(`step.${i}.timeout`) === "1") step.timedOut = true;
+    } else if (prog.get(`step.${i}.start`) !== undefined) {
+      step.interrupted = true;
+      step.exit = -1;
+    } else {
+      step.started = false;
+      step.exit = -1;
+    }
+    const dur = fieldInt(prog, `step.${i}.duration_s`);
+    if (dur !== undefined && dur >= 0) step.durationS = dur;
+    steps.push(step);
+  }
+  const startedEpoch = fieldInt(plan, "started_epoch");
+  const nowS = input.nowS ?? Math.floor(Date.now() / 1000);
+  const durationS =
+    startedEpoch !== undefined && startedEpoch > 0 ? Math.max(0, nowS - startedEpoch) : 0;
+  return {
+    verdict: "ERREUR",
+    projectId: plan.get("project_id") || "",
+    label: plan.get("label") || "",
+    runNumber: Number.parseInt(plan.get("run_number") || "0", 10) || 0,
+    durationS,
+    steps,
+    snapshot: null,
+    error: input.error,
+    ...timeoutMeta(plan),
   };
 }
 
@@ -582,7 +904,49 @@ export function formatBuildfarmReport(report: BuildfarmReport): string {
   out.push(head.join(" — "));
   if (report.error) out.push(`Cause : ${report.error}`);
 
-  for (const step of report.steps) {
+  // Où le job s'est ARRÊTÉ (ERREUR : délai max atteint, copie ratée…) : le
+  // rapport doit dire ce qui était prévu et jusqu'où ça a été.
+  const startedCount = report.steps.filter((s) => s.started !== false).length;
+  const finished = report.steps.filter((s) => s.started !== false && !s.interrupted);
+  if (report.error && report.steps.length > 0) {
+    const lastStarted = [...report.steps].reverse().find((s) => s.started !== false);
+    const lastFinished = [...finished].reverse()[0];
+    const parts: string[] = [];
+    parts.push(
+      lastStarted
+        ? `dernière étape commencée : « ${lastStarted.name} »`
+        : "aucune étape commencée",
+    );
+    parts.push(
+      lastFinished ? `dernière étape terminée : « ${lastFinished.name} »` : "aucune étape terminée",
+    );
+    out.push(`Arrêt : ${parts.join(" ; ")} (${finished.length}/${report.steps.length} étape(s) terminée(s))`);
+  }
+  if (report.stepTimeoutActive === false) {
+    out.push("Limite par étape indisponible (commande `timeout` absente du bac à sable) : seul le délai max du job s'applique.");
+  }
+
+  report.steps.forEach((step, index) => {
+    const cmdLine = clipLine(step.cmd, 90);
+    if (step.started === false) {
+      out.push(`⬜ ${step.name} — non exécutée — ${cmdLine}`);
+      return;
+    }
+    if (step.interrupted) {
+      out.push(`⏹ ${step.name} — interrompue (arrêt du job) — ${cmdLine}`);
+      return;
+    }
+    if (step.timedOut) {
+      const secs = step.durationS ?? report.stepTimeoutS ?? 0;
+      const more = index < report.steps.length - 1 ? ", suite poursuivie" : "";
+      out.push(`❌ ${step.name} — délai dépassé (${secs} s)${more} — ${cmdLine}`);
+      const excerpt = extractFailureExcerpt(step.log);
+      if (excerpt.length > 0) {
+        out.push("   extrait :");
+        for (const line of excerpt) out.push(`   ${line}`);
+      }
+      return;
+    }
     const ok = step.exit === 0;
     const vitest = parseVitestSummary(step.log);
     const tscErrors = parseTscErrors(step.log);
@@ -596,7 +960,7 @@ export function formatBuildfarmReport(report: BuildfarmReport): string {
       if (vitest.files) parts.push(`${vitest.files} fichier(s)`);
       if (tscErrors.length === 0 && /tsc/.test(step.cmd)) parts.push("0 erreur");
     }
-    out.push(`${ok ? "✅" : "❌"} ${step.name}${parts.length > 0 ? ` — ${parts.join(", ")}` : ""} — ${clipLine(step.cmd, 90)}`);
+    out.push(`${ok ? "✅" : "❌"} ${step.name}${parts.length > 0 ? ` — ${parts.join(", ")}` : ""} — ${cmdLine}`);
     if (!ok) {
       const excerpt = extractFailureExcerpt(step.log);
       if (excerpt.length > 0) {
@@ -604,16 +968,26 @@ export function formatBuildfarmReport(report: BuildfarmReport): string {
         for (const line of excerpt) out.push(`   ${line}`);
       }
     }
-  }
+  });
 
-  if (report.steps.length > 0) {
-    const failed = report.steps.find((s) => s.exit !== 0);
-    const replay = failed ?? report.steps[0];
+  // Rejeu : seulement si au moins une étape a RÉELLEMENT tourné (sinon il n'y
+  // a pas de copie à utiliser).
+  if (startedCount > 0) {
+    const failed =
+      report.steps.find((s) => s.started !== false && (s.timedOut || s.exit !== 0)) ??
+      report.steps.find((s) => s.started !== false) ??
+      report.steps[0];
     const base = report.snapshot || "(snapshot supprimé — relance l'autotest avec lancer_autotest)";
-    const cwd = replay.cwd && replay.cwd !== "." ? `${base}/${replay.cwd}` : base;
-    out.push(`Rejouer la 1re étape : cd ${cwd} && ${clipLine(replay.cmd, 120)}`);
+    const cwd = failed.cwd && failed.cwd !== "." ? `${base}/${failed.cwd}` : base;
+    out.push(`Rejouer la 1re étape : cd ${cwd} && ${clipLine(failed.cmd, 120)}`);
   }
-  if (report.snapshot) out.push(`Snapshot conservé : ${report.snapshot}`);
+  if (report.snapshot) {
+    out.push(
+      report.verdict === "ROUGE"
+        ? `Snapshot conservé : ${report.snapshot}`
+        : `Copie de travail laissée en place : ${report.snapshot}`,
+    );
+  }
   return out.join("\n");
 }
 
@@ -744,7 +1118,8 @@ export function enqueueBuildfarmRun(input: BuildfarmEnqueueInput): BuildfarmEnqu
   const cwd = typeof input?.cwd === "string" ? input.cwd.trim() : "";
   if (!projectId || !cwd) return { started: false, pending: false, reason: "bad-input" };
 
-  const cfg = resolveProjectBuildfarmConfig(loadBuildfarmConfig(), projectId);
+  const config = loadBuildfarmConfig();
+  const cfg = resolveProjectBuildfarmConfig(config, projectId);
   if (!cfg.enabled) return { started: false, pending: false, reason: "disabled" };
 
   if (jobs.has(projectId)) {
@@ -781,6 +1156,9 @@ export function enqueueBuildfarmRun(input: BuildfarmEnqueueInput): BuildfarmEnqu
     steps,
     nodeModulesDirs: detection.nodeModulesDirs,
     exclusions: cfg.exclusions,
+    // Délais : réglage global de `.data/buildfarm.json` (défauts appliqués).
+    timeoutSec: config.timeoutSec,
+    stepTimeoutSec: config.stepTimeoutSec,
   });
   return { started: true, pending: false, reason: "ok", steps: steps.length };
 }
@@ -946,6 +1324,10 @@ export interface BuildfarmJobPlan {
   steps: BuildfarmStep[];
   nodeModulesDirs: string[];
   exclusions: string[];
+  /** Délai max du job (secondes), 0/absent ⇒ défaut (1200 s). */
+  timeoutSec?: number;
+  /** Limite d'UNE étape (secondes), 0/absent ⇒ défaut (300 s). */
+  stepTimeoutSec?: number;
 }
 
 export type BuildfarmRunner = (
@@ -960,10 +1342,34 @@ export function setBuildfarmRunnerForTests(runner: BuildfarmRunner | null): void
   testRunner = runner;
 }
 
-function buildfarmTimeoutMs(): number {
+/**
+ * Délai max EFFECTIF d'un job (ms) : variable d'environnement (prioritaire,
+ * pour les tests et l'exploitation) → réglage `timeoutSec` → défaut (20 min).
+ */
+export function buildfarmTimeoutMs(plan?: { timeoutSec?: number }): number {
   const raw = process.env[BUILDFARM_TIMEOUT_ENV]?.trim();
   const n = raw ? Number.parseInt(raw, 10) : NaN;
-  return Number.isFinite(n) && n > 0 ? n : BUILDFARM_TIMEOUT_MS;
+  if (Number.isFinite(n) && n > 0) return n;
+  const fromPlan = plan?.timeoutSec;
+  if (typeof fromPlan === "number" && Number.isFinite(fromPlan) && fromPlan > 0) {
+    return Math.round(fromPlan * 1000);
+  }
+  return BUILDFARM_TIMEOUT_MS;
+}
+
+/**
+ * Limite par étape EFFECTIVE (secondes) : env (prioritaire) → réglage
+ * `stepTimeoutSec` → défaut (300 s).
+ */
+export function buildfarmStepTimeoutSec(plan?: { stepTimeoutSec?: number }): number {
+  const raw = process.env[BUILDFARM_STEP_TIMEOUT_ENV]?.trim();
+  const n = raw ? Number.parseInt(raw, 10) : NaN;
+  if (Number.isFinite(n) && n > 0) return Math.max(1, Math.ceil(n / 1000));
+  const fromPlan = plan?.stepTimeoutSec;
+  if (typeof fromPlan === "number" && Number.isFinite(fromPlan) && fromPlan > 0) {
+    return Math.max(1, Math.floor(fromPlan));
+  }
+  return BUILDFARM_STEP_TIMEOUT_DEFAULT_S;
 }
 
 async function runBuildfarmJob(job: BuildfarmJob, plan: BuildfarmJobPlan): Promise<void> {
@@ -978,7 +1384,15 @@ async function runBuildfarmJob(job: BuildfarmJob, plan: BuildfarmJobPlan): Promi
       label: plan.label,
       runNumber: job.runNumber,
       durationS: 0,
-      steps: [],
+      // Même en cas d'exception : les étapes PRÉVUES sont listées (jamais muet).
+      steps: plan.steps.map((s) => ({
+        name: s.name,
+        cwd: s.cwd,
+        cmd: s.cmd,
+        exit: -1,
+        log: "",
+        started: false,
+      })),
       snapshot: null,
       error: String(e?.message || e).slice(0, 300),
     };
@@ -1084,10 +1498,31 @@ export async function runBuildfarmInSandbox(
   // Chemins HÔTE (toujours sous /tmp du projet, persistant).
   const hostReportDir = path.join(tmpDir, "buildfarm", "last");
   const hostKeepDir = path.join(tmpDir, `pi-bf-${runNumber}`);
+  // Snapshot TRANSITOIRE : dans le /tmp du PROJET (= disque de l'hôte), jamais
+  // dans `/var/tmp` (tmpfs = RAM, et partagé avec les suites de tests qui y
+  // supprimaient le snapshot en cours de route). Nom unique par job (pid).
+  const snapName = `.bf-snap-${runNumber}-${process.pid}`;
+  const hostSnapshotDir = path.join(tmpDir, snapName);
+  // Ménage : un snapshot transitoire laissé par un job KILLÉ (arrêt manuel,
+  // crash) n'est jamais réutilisé (le rapport vit ailleurs) → on le supprime.
+  // Sûr : la file garantit 1 job par projet, donc un seul snapshot à la fois.
+  try {
+    for (const name of readdirSync(tmpDir)) {
+      if (name.startsWith(".bf-snap-")) {
+        rmSync(path.join(tmpDir, name), { recursive: true, force: true });
+      }
+    }
+  } catch {
+    /* /tmp du projet absent ou illisible : rien à nettoyer */
+  }
   // Chemins tels que le SCRIPT les voit (sous bwrap, /tmp = /tmp du projet).
   const reportDir = sandboxed ? "/tmp/buildfarm/last" : hostReportDir;
   const keepDir = sandboxed ? `/tmp/pi-bf-${runNumber}` : hostKeepDir;
-  const snapshotDir = `/var/tmp/pi-bf-${runNumber}`;
+  const snapshotDir = sandboxed ? `/tmp/${snapName}` : hostSnapshotDir;
+
+  const timeoutMs = buildfarmTimeoutMs(plan);
+  const timeoutS = Math.max(1, Math.ceil(timeoutMs / 1000));
+  const stepTimeoutSec = buildfarmStepTimeoutSec(plan);
 
   const script = buildBuildfarmScript({
     projectId: plan.projectId,
@@ -1100,6 +1535,8 @@ export async function runBuildfarmInSandbox(
     reportDir,
     keepDir,
     snapshotDir,
+    timeoutSec: timeoutS,
+    stepTimeoutSec,
   });
 
   let argv: string[];
@@ -1112,44 +1549,63 @@ export async function runBuildfarmInSandbox(
     argv = ["bash", "-c", script];
   }
 
-  const res = await spawnBuildfarmProcess(argv, spawnCwd, signal, buildfarmTimeoutMs());
+  const res = await spawnBuildfarmProcess(argv, spawnCwd, signal, timeoutMs);
 
-  const errorReport = (error: string): BuildfarmReport => ({
-    verdict: "ERREUR",
-    projectId: plan.projectId,
-    label: plan.label,
-    runNumber,
-    durationS: 0,
-    steps: [],
-    snapshot: null,
-    error,
-  });
-
-  if (signal.aborted) return errorReport("job arrêté");
-  if (res.timedOut) return errorReport(`délai max dépassé (${Math.round(buildfarmTimeoutMs() / 1000)} s)`);
-
-  const reportFile = path.join(hostReportDir, "report.txt");
-  let reportText = "";
-  try {
-    if (existsSync(reportFile)) reportText = readFileSync(reportFile, "utf-8");
-  } catch (e: any) {
-    return errorReport(`rapport illisible : ${e?.message || e}`);
-  }
-  if (!reportText.trim()) {
-    const detail = (res.stderr || res.stdout || "").trim().split("\n").slice(-4).join(" | ");
-    return errorReport(
-      `aucun rapport produit (code ${res.exitCode ?? "?"})${detail ? ` : ${detail.slice(0, 200)}` : ""}`,
-    );
-  }
-
-  return parseBuildfarmReport(reportText, (index) => {
+  const readStepLog = (index: number): string => {
     const file = path.join(hostReportDir, `step-${index}.log`);
     try {
       return existsSync(file) ? readFileSync(file, "utf-8") : "";
     } catch {
       return "";
     }
-  });
+  };
+  const readText = (name: string): string => {
+    const file = path.join(hostReportDir, name);
+    try {
+      return existsSync(file) ? readFileSync(file, "utf-8") : "";
+    } catch {
+      return "";
+    }
+  };
+
+  /**
+   * Rapport d'un job sans `report.txt` (délai max atteint, arrêt, rapport
+   * illisible) : reconstitué depuis `plan.txt` + `progress.txt` → il dit les
+   * étapes PRÉVUES et où ça s'est arrêté (jamais un ERREUR muet).
+   */
+  const partialReport = (error: string): BuildfarmReport => {
+    const built = buildInterruptedBuildfarmReport({
+      planText: readText("plan.txt"),
+      progressText: readText("progress.txt"),
+      error,
+      readStepLog,
+    });
+    return {
+      ...built,
+      projectId: built.projectId || plan.projectId,
+      label: built.label || plan.label,
+      runNumber: built.runNumber || runNumber,
+      timeoutS: built.timeoutS ?? timeoutS,
+      stepTimeoutS: built.stepTimeoutS ?? stepTimeoutSec,
+      // Job tué : la copie de travail existe encore → on la SIGNALE (chemin hôte).
+      snapshot: built.snapshot ?? (existsSync(hostSnapshotDir) ? hostSnapshotDir : null),
+    };
+  };
+
+  if (signal.aborted) return partialReport("job arrêté");
+  // Délai max du job atteint : le backend a tué la commande entière (une seule
+  // commande dans le bac à sable) — le rapport partiel dit où on en était.
+  if (res.timedOut) return partialReport(`délai max dépassé (${timeoutS} s)`);
+
+  const reportText = readText("report.txt");
+  if (!reportText.trim()) {
+    const detail = (res.stderr || res.stdout || "").trim().split("\n").slice(-4).join(" | ");
+    return partialReport(
+      `aucun rapport produit (code ${res.exitCode ?? "?"})${detail ? ` : ${detail.slice(0, 200)}` : ""}`,
+    );
+  }
+
+  return parseBuildfarmReport(reportText, readStepLog);
 }
 
 /** Nombre de jobs lancés depuis le démarrage (diagnostic / tests). */

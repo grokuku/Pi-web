@@ -50,6 +50,7 @@ vi.mock("../pi/session.js", () => ({
 import router from "./settings.js";
 import {
   loadBuildfarmConfig,
+  resolveBuildfarmTimeouts,
   resolveProjectBuildfarmConfig,
   detectBuildfarmCommands,
   type BuildfarmConfig,
@@ -181,6 +182,26 @@ describe("serializeBuildfarmSettings — ce que l'interface affiche", () => {
     expect(view.projects[0].detectionError).toBe("detect failed");
     expect(view.projects[0].effectiveSteps).toEqual([]);
   });
+
+  it("délais : défauts exposés (1200 s / 300 s), bornes et valeurs du réglage", () => {
+    const view = serializeBuildfarmSettings(loadBuildfarmConfig(), registry.projects, detectBuildfarmCommands);
+    expect(view.timeoutSec).toBe(1200);
+    expect(view.stepTimeoutSec).toBe(300);
+    expect(view.timeoutDefaults).toEqual({ timeoutSec: 1200, stepTimeoutSec: 300 });
+    expect(view.timeoutBounds).toEqual({
+      timeoutMinSec: 60,
+      timeoutMaxSec: 7200,
+      stepTimeoutMinSec: 30,
+      stepTimeoutMaxSec: 3600,
+    });
+    const custom = serializeBuildfarmSettings(
+      { enabled: true, timeoutSec: 3600, stepTimeoutSec: 600, projets: {} },
+      registry.projects,
+      detectBuildfarmCommands,
+    );
+    expect(custom.timeoutSec).toBe(3600);
+    expect(custom.stepTimeoutSec).toBe(600);
+  });
 });
 
 // ── 2. Validation (pure) ─────────────────────────────────
@@ -295,6 +316,45 @@ describe("validateBuildfarmSettingsPayload", () => {
     expect(trop.ok).toBe(false);
     if (!trop.ok) expect(trop.code).toBe("SETTINGS_BUILDFARM_EXCLUSIONS_INVALID");
   });
+
+  it("timeoutSec : accepté dans les bornes, sinon SETTINGS_BUILDFARM_TIMEOUT_INVALID", () => {
+    const ok = validateBuildfarmSettingsPayload({ enabled: true, timeoutSec: 600, projets: {} }, known);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.config.timeoutSec).toBe(600);
+
+    // bornes incluses
+    for (const value of [60, 7200]) {
+      const parsed = validateBuildfarmSettingsPayload({ enabled: true, timeoutSec: value, projets: {} }, known);
+      expect(parsed.ok, String(value)).toBe(true);
+    }
+    // hors bornes / mauvais type ⇒ refus explicite (anglais + code)
+    for (const value of [0, 59, 7201, -1, 90.5, "600", true, [], {}]) {
+      const parsed = validateBuildfarmSettingsPayload(
+        { enabled: true, timeoutSec: value as any, projets: {} },
+        known,
+      );
+      expect(parsed.ok, JSON.stringify(value)).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.code).toBe("SETTINGS_BUILDFARM_TIMEOUT_INVALID");
+        expect(parsed.error).toBe("invalid buildfarm timeout");
+        expect(parsed.error).not.toMatch(/[àâäçéèêëîïôöùûüÿœ]/i);
+      }
+    }
+  });
+
+  it("stepTimeoutSec : accepté dans les bornes, sinon SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID", () => {
+    const ok = validateBuildfarmSettingsPayload({ enabled: true, stepTimeoutSec: 120, projets: {} }, known);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.config.stepTimeoutSec).toBe(120);
+    for (const value of [0, 29, 3601, 45.5, "60"]) {
+      const parsed = validateBuildfarmSettingsPayload(
+        { enabled: true, stepTimeoutSec: value as any, projets: {} },
+        known,
+      );
+      expect(parsed.ok, JSON.stringify(value)).toBe(false);
+      if (!parsed.ok) expect(parsed.code).toBe("SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID");
+    }
+  });
 });
 
 // ── 3. Routes ────────────────────────────────────────────
@@ -388,5 +448,43 @@ describe("PUT /api/settings/buildfarm", () => {
     expect(res.status).toBe(200);
     const byId = Object.fromEntries(res.body.projects.map((p: any) => [p.id, p.enabled]));
     expect(byId).toEqual({ "pid-rich": false, "pid-vide": true, "pid-lie": true });
+  });
+
+  it("ROUND-TRIP des délais : PUT timeoutSec/stepTimeoutSec → fichier → GET → module", async () => {
+    const put = await call("PUT", "/buildfarm", {
+      enabled: true,
+      timeoutSec: 900,
+      stepTimeoutSec: 120,
+      projets: {},
+    });
+    expect(put.status).toBe(200);
+    expect(put.body.timeoutSec).toBe(900);
+    expect(put.body.stepTimeoutSec).toBe(120);
+    // Le fichier porte les deux valeurs…
+    const onDisk = JSON.parse(readFileSync(CONFIG_FILE, "utf-8"));
+    expect(onDisk.timeoutSec).toBe(900);
+    expect(onDisk.stepTimeoutSec).toBe(120);
+    // … et le GET les renvoie (vue de l'interface)
+    const get = await call("GET", "/buildfarm");
+    expect(get.body.timeoutSec).toBe(900);
+    expect(get.body.stepTimeoutSec).toBe(120);
+    // … et le module les relit pour le job (aucun redémarrage)
+    expect(resolveBuildfarmTimeouts(loadBuildfarmConfig())).toEqual({
+      timeoutSec: 900,
+      stepTimeoutSec: 120,
+    });
+  });
+
+  it("délai hors bornes ⇒ 400 + code anglais, RIEN n'est écrit", async () => {
+    const res = await call("PUT", "/buildfarm", { enabled: true, timeoutSec: 10, projets: {} });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("SETTINGS_BUILDFARM_TIMEOUT_INVALID");
+    expect(res.body.error).toBe("invalid buildfarm timeout");
+    expect(existsSync(CONFIG_FILE)).toBe(false);
+
+    const res2 = await call("PUT", "/buildfarm", { enabled: true, stepTimeoutSec: 5, projets: {} });
+    expect(res2.status).toBe(400);
+    expect(res2.body.code).toBe("SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID");
+    expect(existsSync(CONFIG_FILE)).toBe(false);
   });
 });

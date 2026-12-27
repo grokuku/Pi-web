@@ -13,9 +13,17 @@
  * `SETTINGS_BUILDFARM_*` (traduit côté interface via i18n/error-codes.ts).
  */
 import {
+  BUILDFARM_STEP_TIMEOUT_DEFAULT_S,
+  BUILDFARM_STEP_TIMEOUT_MAX_S,
+  BUILDFARM_STEP_TIMEOUT_MIN_S,
+  BUILDFARM_TIMEOUT_DEFAULT_S,
+  BUILDFARM_TIMEOUT_MAX_S,
+  BUILDFARM_TIMEOUT_MIN_S,
   DEFAULT_EXCLUSIONS,
   MAX_STEPS,
+  buildfarmTimeoutEnvOverride,
   normalizeBuildfarmConfig,
+  resolveBuildfarmTimeouts,
   resolveProjectBuildfarmConfig,
   type BuildfarmConfig,
   type BuildfarmDetection,
@@ -60,6 +68,20 @@ export interface BuildfarmSettingsView {
   enabled: boolean;
   /** Nombre maximum d'étapes exécutées par job (plafond du module). */
   maxSteps: number;
+  /** Délai max EFFECTIF d'un job (secondes) — réglage, sinon défaut. */
+  timeoutSec: number;
+  /** Limite EFFECTIVE par étape (secondes) — réglage, sinon défaut. */
+  stepTimeoutSec: number;
+  /** Défauts et bornes (affichés dans l'aide de l'interface). */
+  timeoutDefaults: { timeoutSec: number; stepTimeoutSec: number };
+  timeoutBounds: {
+    timeoutMinSec: number;
+    timeoutMaxSec: number;
+    stepTimeoutMinSec: number;
+    stepTimeoutMaxSec: number;
+  };
+  /** true : la variable d'env `PIWEB_BUILDFARM_TIMEOUT_MS` impose le délai max. */
+  timeoutEnvOverride: boolean;
   /** Exclusions tar proposées par défaut. */
   defaultExclusions: string[];
   /** Projets (ordre du registre), filtrables par `projectId`. */
@@ -126,6 +148,18 @@ export function serializeBuildfarmSettings(
   return {
     enabled: config.enabled !== false,
     maxSteps: MAX_STEPS,
+    ...resolveBuildfarmTimeouts(config),
+    timeoutDefaults: {
+      timeoutSec: BUILDFARM_TIMEOUT_DEFAULT_S,
+      stepTimeoutSec: BUILDFARM_STEP_TIMEOUT_DEFAULT_S,
+    },
+    timeoutBounds: {
+      timeoutMinSec: BUILDFARM_TIMEOUT_MIN_S,
+      timeoutMaxSec: BUILDFARM_TIMEOUT_MAX_S,
+      stepTimeoutMinSec: BUILDFARM_STEP_TIMEOUT_MIN_S,
+      stepTimeoutMaxSec: BUILDFARM_STEP_TIMEOUT_MAX_S,
+    },
+    timeoutEnvOverride: buildfarmTimeoutEnvOverride(),
     defaultExclusions: [...DEFAULT_EXCLUSIONS],
     projects: out,
   };
@@ -188,6 +222,51 @@ export function validateBuildfarmSettingsPayload(
     };
   }
   const known = new Set(knownProjectIds);
+
+  // Délais (globaux) : entiers en SECONDES, bornés. Absent ⇒ défaut du module.
+  let timeoutSec: number | undefined;
+  if (raw.timeoutSec !== undefined && raw.timeoutSec !== null) {
+    if (
+      typeof raw.timeoutSec !== "number" ||
+      !Number.isInteger(raw.timeoutSec) ||
+      raw.timeoutSec < BUILDFARM_TIMEOUT_MIN_S ||
+      raw.timeoutSec > BUILDFARM_TIMEOUT_MAX_S
+    ) {
+      return {
+        ok: false,
+        error: "invalid buildfarm timeout",
+        code: "SETTINGS_BUILDFARM_TIMEOUT_INVALID",
+        details: {
+          field: "timeoutSec",
+          min: BUILDFARM_TIMEOUT_MIN_S,
+          max: BUILDFARM_TIMEOUT_MAX_S,
+        },
+      };
+    }
+    timeoutSec = raw.timeoutSec;
+  }
+  let stepTimeoutSec: number | undefined;
+  if (raw.stepTimeoutSec !== undefined && raw.stepTimeoutSec !== null) {
+    if (
+      typeof raw.stepTimeoutSec !== "number" ||
+      !Number.isInteger(raw.stepTimeoutSec) ||
+      raw.stepTimeoutSec < BUILDFARM_STEP_TIMEOUT_MIN_S ||
+      raw.stepTimeoutSec > BUILDFARM_STEP_TIMEOUT_MAX_S
+    ) {
+      return {
+        ok: false,
+        error: "invalid buildfarm step timeout",
+        code: "SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID",
+        details: {
+          field: "stepTimeoutSec",
+          min: BUILDFARM_STEP_TIMEOUT_MIN_S,
+          max: BUILDFARM_STEP_TIMEOUT_MAX_S,
+        },
+      };
+    }
+    stepTimeoutSec = raw.stepTimeoutSec;
+  }
+
   const rawProjets = raw.projets === undefined ? {} : raw.projets;
   if (!isPlainObject(rawProjets)) {
     return {
@@ -341,5 +420,13 @@ export function validateBuildfarmSettingsPayload(
     projets[projectId] = entry;
   }
 
-  return { ok: true, config: normalizeBuildfarmConfig({ enabled: raw.enabled, projets }) };
+  return {
+    ok: true,
+    config: normalizeBuildfarmConfig({
+      enabled: raw.enabled,
+      ...(timeoutSec !== undefined ? { timeoutSec } : {}),
+      ...(stepTimeoutSec !== undefined ? { stepTimeoutSec } : {}),
+      projets,
+    }),
+  };
 }

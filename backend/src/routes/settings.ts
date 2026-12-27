@@ -587,8 +587,9 @@ router.put("/isolation", (req: Request, res: Response) => {
 });
 
 // ── Buildfarm — autotest en fond (LOT 3 : le réglage + son interface) ──
-// Config persistante : `.data/buildfarm.json` `{ enabled, projets: { <id>:
-// { enabled, commandes, exclusions } } }` (cf. pi/buildfarm.ts). Le module
+// Config persistante : `.data/buildfarm.json` `{ enabled, timeoutSec,
+// stepTimeoutSec, projets: { <id>: { enabled, commandes, exclusions } } }`
+// (cf. pi/buildfarm.ts). Le module
 // RELIT ce fichier à chaque déclenchement (`loadBuildfarmConfig` dans
 // `enqueueBuildfarmRun`) : un PUT est donc pris en compte IMMÉDIATEMENT, sans
 // redémarrage (un job déjà lancé n'est pas touché).

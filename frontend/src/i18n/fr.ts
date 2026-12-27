@@ -301,6 +301,8 @@ export const fr = {
         buildfarmCommandInvalid: "Commande invalide (texte sur une ligne, 500 caractères maximum).",
         buildfarmDossierInvalid: "Sous-dossier invalide (chemin relatif au projet, sans « .. »).",
         buildfarmExclusionsInvalid: "Liste d'exclusions invalide (32 entrées maximum).",
+        buildfarmTimeoutInvalid: "Délai max invalide (nombre entier de secondes, entre 60 et 7200).",
+        buildfarmStepTimeoutInvalid: "Délai par étape invalide (nombre entier de secondes, entre 30 et 3600).",
         providerModelRequired: "provider et modelId sont requis.",
         projectIdRequired: "projectId est requis.",
         thinkingLevelRequired: "level est requis.",
@@ -865,6 +867,17 @@ export const fr = {
       exclusionsPlaceholder: "node_modules .git dist .data *.tsbuildinfo",
       previewTitle: "APERÇU — ÉTAPES DU PROCHAIN AUTOTEST",
       previewEmpty: "Aucune étape : le buildfarm ne lancera rien pour ce projet.",
+      timeoutsTitle: "DÉLAIS",
+      timeoutLabel: "Délai max d'un autotest (minutes)",
+      timeoutHint: (min: string, max: string, def: string) =>
+        `Au-delà, le job est arrêté et le rapport dit quelles étapes étaient prévues et où il s'est arrêté. Entre ${min} et ${max} minutes (défaut ${def} min).`,
+      stepTimeoutLabel: "Délai max par étape (minutes)",
+      stepTimeoutHint: (min: string, max: string, def: string) =>
+        `Une étape trop longue est marquée « délai dépassé » et les étapes suivantes tournent quand même. Entre ${min} et ${max} minutes (défaut ${def} min).`,
+      timeoutSecondsEquivalent: (s: string) => `soit ${s} s`,
+      timeoutInvalid: "Délai invalide : indiquez un nombre entier de minutes dans les bornes indiquées.",
+      timeoutEnvOverride:
+        "Le serveur impose le délai max par la variable PIWEB_BUILDFARM_TIMEOUT_MS : la valeur enregistrée ici est conservée, mais c'est la variable qui s'applique.",
       save: "Enregistrer",
       saving: "Enregistrement…",
       saved: "Enregistré",

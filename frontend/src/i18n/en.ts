@@ -303,6 +303,8 @@ export const en = {
         buildfarmCommandInvalid: "invalid buildfarm command",
         buildfarmDossierInvalid: "invalid buildfarm step folder",
         buildfarmExclusionsInvalid: "invalid buildfarm exclusions",
+        buildfarmTimeoutInvalid: "invalid buildfarm timeout",
+        buildfarmStepTimeoutInvalid: "invalid buildfarm step timeout",
         providerModelRequired: "provider and modelId required",
         projectIdRequired: "projectId required",
         thinkingLevelRequired: "level is required",
@@ -863,6 +865,17 @@ export const en = {
       exclusionsPlaceholder: "node_modules .git dist .data *.tsbuildinfo",
       previewTitle: "PREVIEW — STEPS OF THE NEXT AUTOTEST",
       previewEmpty: "No step: the buildfarm will run nothing for this project.",
+      timeoutsTitle: "TIMEOUTS",
+      timeoutLabel: "Maximum autotest duration (minutes)",
+      timeoutHint: (min: string, max: string, def: string) =>
+        `Past it, the job is stopped and the report says which steps were planned and where it stopped. Between ${min} and ${max} minutes (default ${def} min).`,
+      stepTimeoutLabel: "Maximum duration per step (minutes)",
+      stepTimeoutHint: (min: string, max: string, def: string) =>
+        `A step that runs too long is marked “timeout” and the following steps still run. Between ${min} and ${max} minutes (default ${def} min).`,
+      timeoutSecondsEquivalent: (s: string) => `that is ${s} s`,
+      timeoutInvalid: "Invalid timeout: give a whole number of minutes within the stated bounds.",
+      timeoutEnvOverride:
+        "The server enforces the maximum duration through the PIWEB_BUILDFARM_TIMEOUT_MS variable: the value saved here is kept, but the variable wins.",
       save: "Save",
       saving: "Saving…",
       saved: "Saved",
