@@ -73,6 +73,13 @@ export const HARNESS_TOOL_WHITELIST: readonly string[] = Object.freeze([
   "delegate_list",
   "delegate_steer",
   "delegate_stop",
+  // BUILDFARM : l'autotest se lance/arrête À LA DEMANDE de l'utilisateur, qui
+  // le demande à l'orchestrateur (aucun bouton dans l'UI — décision du
+  // 2026-12-27). Ces 2 tools ne pilotent que la file d'un job backend (0 jeton) ;
+  // les sous-agents n'en ont pas besoin (le job tourne tout seul à la fin du
+  // tour, cf. buildfarm.notifyBuildfarmTurnEnded).
+  "lancer_autotest",
+  "arreter_autotest",
   "cbm_search",
   "cbm_trace",
   "cbm_code",

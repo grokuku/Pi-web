@@ -178,6 +178,10 @@ export interface DisplayMessage {
   // envoyées au LLM). Elles alimentent l'EN-TÊTE toujours visible du message
   // (agent, statut, taille) quand le corps est replié, sans parser le texte.
   subagentResults?: SubAgentResultInfo[];
+  // BUILDFARM : métadonnées du message `buildfarm_result` (rapport d'autotest),
+  // extraites de `details.buildfarm` — alimentent l'EN-TÊTE du message
+  // (verdict lisible + couleur) sans parser le texte du rapport.
+  buildfarm?: BuildfarmResultInfo;
   // BUG-68 : métadonnées d'échec du turn LLM (stopReason:"error" + errorMessage)
   // Permettent d'afficher une bannière d'erreur au lieu d'un message vide.
   stopReason?: string;
@@ -257,6 +261,22 @@ export type SubAgentEndStatus =
   // Stop d'un sous-agent / commande à l'orchestrateur). Les AUTRES runs du
   // projet continuent ; le travail partiel est récupéré.
   | "cancelled";
+
+/**
+ * Résumé STRUCTURÉ d'un RAPPORT D'AUTOTEST (customType `buildfarm_result`).
+ * Miroir côté UI de `BuildfarmReport` (backend/src/pi/buildfarm.ts), extrait de
+ * `details.buildfarm`. `verdict` reste une chaîne (valeur inconnue → affichée brute).
+ */
+export interface BuildfarmResultInfo {
+  /** VERT | ROUGE | ERREUR (ou valeur brute). */
+  verdict: string;
+  /** Durée du job (secondes). */
+  durationS?: number;
+  /** Numéro du job (1, 2, …). */
+  runNumber?: number;
+  /** Snapshot conservé après un rouge, sinon absent. */
+  snapshot?: string;
+}
 
 /**
  * Résumé STRUCTURÉ d'un résultat de sous-agent réinjecté dans la conversation

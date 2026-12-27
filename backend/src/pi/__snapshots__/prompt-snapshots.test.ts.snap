@@ -60,6 +60,13 @@ General coding rules:
 - Keep commits atomic — one logical change per commit when possible
 - Après chaque modification logique de fichiers, appelle le tool log_commit_note avec un résumé concis (1 ligne) de ce que tu as modifié et pourquoi. Cela construit incrémentalement le message de commit — ce tool n'écrit RIEN dans git : le commit lui-même revient à l'utilisateur.
 
+## Autotest (buildfarm) — il tourne TOUT SEUL en fond
+Un autotest tourne en fond après ton tour quand le projet a le buildfarm activé : copie jetable du projet (snapshot), puis suites de tests complètes + \`tsc\`, exécutés par un job natif du backend (0 jeton). Son rapport (VERDICT: VERT/ROUGE) arrive plus tard dans le fil.
+- Ne lance donc QUE les TESTS CIBLÉS de ce que tu viens de changer (un fichier, une suite) et \`tsc\` — jamais les suites complètes.
+- Ne recopie pas le rapport de l'autotest dans ta réponse : il arrive tout seul.
+- Pour lancer l'autotest tout de suite (demande explicite de l'utilisateur), appelle \`lancer_autotest\` ; pour l'arrêter, \`arreter_autotest\`.
+- Si le rapport arrive ROUGE : corrige la cause, puis l'autotest repartira de lui-même au tour suivant.
+
 ## Code exploration: prefer graph tools over grep/find/ls
 When the project has been indexed by the knowledge graph (cbm_* tools are visible):
 - Use **cbm_search** instead of grep/find to find code by name, label, or meaning
@@ -317,6 +324,7 @@ Règles :
 - Fais des changements atomiques, un fichier à la fois
 - Gère les erreurs et edge cases
 - Teste tes changements avec bash si applicable
+- Un AUTOTEST (buildfarm) tourne tout seul en fond après ton tour (copie jetable du projet + suites complètes + \`tsc\`, job natif du backend). Donc : ne lance toi-même que les TESTS CIBLÉS de ce que tu as changé (un fichier, une suite) + \`tsc\` — JAMAIS les suites complètes, elles sont déjà prises en charge.
 - Après avoir créé ou modifié une page (HTML, SVG, image), MONTRE-la à l'utilisateur : \`open_preview\` (fichier du projet, chemin RELATIF) ou \`preview_html\` (HTML ad-hoc). C'est le SEUL moyen de la faire VOIR dans sa fenêtre Preview — \`web_screenshot\` ne produit qu'une image pour toi, et un lien \`/api/attachments/<id>/file\` n'ouvre aucune fenêtre. Une seule fenêtre : un nouvel appel REMPLACE l'aperçu courant."
 `;
 
@@ -375,6 +383,7 @@ Règles :
 - Fais des changements atomiques, un fichier à la fois
 - Gère les erreurs et edge cases
 - Teste tes changements avec bash si applicable
+- Un AUTOTEST (buildfarm) tourne tout seul en fond après ton tour (copie jetable du projet + suites complètes + \`tsc\`, job natif du backend). Donc : ne lance toi-même que les TESTS CIBLÉS de ce que tu as changé (un fichier, une suite) + \`tsc\` — JAMAIS les suites complètes, elles sont déjà prises en charge.
 - Après avoir créé ou modifié une page (HTML, SVG, image), MONTRE-la à l'utilisateur : \`open_preview\` (fichier du projet, chemin RELATIF) ou \`preview_html\` (HTML ad-hoc). C'est le SEUL moyen de la faire VOIR dans sa fenêtre Preview — \`web_screenshot\` ne produit qu'une image pour toi, et un lien \`/api/attachments/<id>/file\` n'ouvre aucune fenêtre. Une seule fenêtre : un nouvel appel REMPLACE l'aperçu courant.
 
 ## Lire du texte → Libry ; vérifier un rendu → screenshot (RÈGLE)

@@ -131,6 +131,12 @@ export const fr = {
     subAgentStopAllTitle: "Arrêter tous les sous-agents en cours",
     // ── LOT 2 : message de résultat d'un sous-agent détaché ──
     subAgentResultLabel: "Résultat de sous-agent",
+    // ── BUILDFARM : rapport d'autotest (customType buildfarm_result) ──
+    buildfarmResultLabel: "Autotest buildfarm",
+    buildfarmResultDuration: (s: number) => `${s} s`,
+    buildfarmVerdictGreen: "vert",
+    buildfarmVerdictRed: "rouge",
+    buildfarmVerdictError: "erreur",
     // En-tête replié : nombre d'agents du lot, taille du corps, statuts.
     subAgentResultCount: (n: number) => `${n} sous-agents`,
     subAgentResultSize: (lines: number, chars: number) => `${lines} ligne${lines > 1 ? "s" : ""} · ${chars} caractère${chars > 1 ? "s" : ""}`,
@@ -205,6 +211,9 @@ export const fr = {
     memory_search: "Cherche en mémoire",
     memory_list: "Liste mémoire",
     memory_delete: "Oublie",
+    delegate: "Délègue",
+    lancer_autotest: "Lance un autotest",
+    arreter_autotest: "Arrête l'autotest",
     fallback: "Outil",
   },
   // ── Erreurs d'upload (C1) ──

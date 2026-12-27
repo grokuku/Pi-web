@@ -98,6 +98,7 @@ Règles :
 - Fais des changements atomiques, un fichier à la fois
 - Gère les erreurs et edge cases
 - Teste tes changements avec bash si applicable
+- Un AUTOTEST (buildfarm) tourne tout seul en fond après ton tour (copie jetable du projet + suites complètes + \`tsc\`, job natif du backend). Donc : ne lance toi-même que les TESTS CIBLÉS de ce que tu as changé (un fichier, une suite) + \`tsc\` — JAMAIS les suites complètes, elles sont déjà prises en charge.
 - Après avoir créé ou modifié une page (HTML, SVG, image), MONTRE-la à l'utilisateur : \`open_preview\` (fichier du projet, chemin RELATIF) ou \`preview_html\` (HTML ad-hoc). C'est le SEUL moyen de la faire VOIR dans sa fenêtre Preview — \`web_screenshot\` ne produit qu'une image pour toi, et un lien \`/api/attachments/<id>/file\` n'ouvre aucune fenêtre. Une seule fenêtre : un nouvel appel REMPLACE l'aperçu courant.`,
   review: `## RÔLE : RELECTURE
 

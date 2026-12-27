@@ -131,6 +131,12 @@ export const en = {
     subAgentStopAllTitle: "Stop all running sub-agents",
     // ── LOT 2: result message from a detached sub-agent ──
     subAgentResultLabel: "Sub-agent result",
+    // ── BUILDFARM: autotest report (customType buildfarm_result) ──
+    buildfarmResultLabel: "Buildfarm autotest",
+    buildfarmResultDuration: (s: number) => `${s} s`,
+    buildfarmVerdictGreen: "green",
+    buildfarmVerdictRed: "red",
+    buildfarmVerdictError: "error",
     // Collapsed header: number of agents in the batch, body size, statuses.
     subAgentResultCount: (n: number) => `${n} sub-agents`,
     subAgentResultSize: (lines: number, chars: number) => `${lines} line${lines > 1 ? "s" : ""} · ${chars} char${chars > 1 ? "s" : ""}`,
@@ -205,6 +211,9 @@ export const en = {
     memory_search: "Search memory",
     memory_list: "List memory",
     memory_delete: "Forget",
+    delegate: "Delegate",
+    lancer_autotest: "Start an autotest",
+    arreter_autotest: "Stop the autotest",
     fallback: "Tool",
   },
   // ── Upload errors (C1) ──

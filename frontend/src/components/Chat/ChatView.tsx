@@ -15,6 +15,7 @@ import { ParallelSubAgents } from "./ParallelSubAgents";
 import { ToolCallTimer } from "./ToolCallTimer";
 import { buildToolSummaryFromCall, formatToolDuration, type UnavailableToolKind, type ToolSummaryLabels } from "../../utils/toolSummaries";
 import { countContentLines, extractSubagentResults, firstResultHeading, isSubagentResultFailed, resultBodyForMarkdown, subagentStatusLabelKey } from "../../utils/subagent-result";
+import { buildfarmVerdictLabelKey, extractBuildfarmResult, isBuildfarmResultFailed } from "../../utils/buildfarm-result";
 import { readDisplayDetailExpanded, writeDisplayDetailExpanded, subscribeDisplayDetail } from "../../utils/display-detail";
 import { attachmentLabelParts, buildUserMessageText } from "../../utils/attachment-message";
 import { useTranslation } from "../../i18n";
@@ -1217,8 +1218,10 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
           // `subagent_result` : métadonnées structurées (details.results) pour
           // l'en-tête repliable du message de résultat (cf. SubAgentResultMessage).
           const subagentResults = extractSubagentResults(cm.customType, cm.details);
+          // `buildfarm_result` : verdict + durée du rapport d'autotest.
+          const buildfarm = extractBuildfarmResult(cm.customType, cm.details);
           // (dédup) append avec déduplication par id (cf. appendMessageDedup)
-          setMessages(prev => appendMessageDedup(prev, { id:cm.id||`c-${Date.now()}`, role:"user", content:cm.content||"", thinking:"", toolCalls:[], timestamp:cm.timestamp||Date.now(), customType:cm.customType, display:cm.display, injected, attachmentRefs: injectedRefs, subagentResults }));
+          setMessages(prev => appendMessageDedup(prev, { id:cm.id||`c-${Date.now()}`, role:"user", content:cm.content||"", thinking:"", toolCalls:[], timestamp:cm.timestamp||Date.now(), customType:cm.customType, display:cm.display, injected, attachmentRefs: injectedRefs, subagentResults, buildfarm }));
           return;
         }
         // BUG-18 fix: gérer session_reloaded ici au lieu d'un listener séparé
@@ -2009,6 +2012,31 @@ export const SubAgentResultMessage = memo(function SubAgentResultMessage({ messa
   );
 });
 
+// ── RAPPORT D'AUTOTEST (buildfarm) — bloc de gauche, hors bulle utilisateur ──
+// Le backend livre le rapport comme un message conversationnel
+// `buildfarm_result` (texte FR complet, VERDICT en tête). Ici : en-tête
+// (libellé + verdict coloré + durée) puis le rapport en texte à chasse fixe
+// (whitespace-pre-wrap : le rapport est du TEXTE aligné, pas du markdown).
+const BuildfarmResultMessage = memo(function BuildfarmResultMessage({ message }: { message: DisplayMessage }) {
+  const { t } = useTranslation();
+  const info = message.buildfarm;
+  const failed = isBuildfarmResultFailed(info);
+  const verdictKey = info ? buildfarmVerdictLabelKey(info.verdict) : null;
+  return (
+    <div className="flex justify-start mb-3">
+      <div className="max-w-[90%] min-w-0 border-l-2 border-hacker-accent bg-hacker-surface/40 rounded-r-lg px-3 py-2">
+        {message.timestamp ? <div className="text-[9px] text-hacker-text-dim mb-0.5">{formatTime(message.timestamp)}</div> : null}
+        <div className={`flex items-center gap-1.5 flex-wrap text-[10px] font-mono uppercase tracking-wide mb-1 ${failed ? "text-red-400" : "text-hacker-accent/80"}`}>
+          <span>🧪 {t("chat.buildfarmResultLabel")}</span>
+          {info && <span className="normal-case text-hacker-text-bright/80">{verdictKey ? t(verdictKey) : info.verdict}</span>}
+          {info?.durationS ? <span className="text-hacker-text-dim/70">{t("chat.buildfarmResultDuration", info.durationS)}</span> : null}
+        </div>
+        <div className="text-xs font-mono text-hacker-text-bright/90 whitespace-pre-wrap break-words">{message.content}</div>
+      </div>
+    </div>
+  );
+});
+
 // ── Message système injecté (ex. screenshot web_screenshot) — rendu à GAUCHE ──
 const InjectedMessage = memo(function InjectedMessage({ message, onFileClick }: { message: DisplayMessage; onFileClick: (f: { type:"image"; src:string; name?:string } | { type:"text"; content:string; name?:string; language?:string }) => void }) {
   return (
@@ -2034,6 +2062,7 @@ const UserBubble = memo(function UserBubble({ message, onFileClick }: { message:
   const refsToShow = (message.attachmentRefs || []).filter(ref => !inlineImageIds.has(ref.id));
   if (message.injected) return <InjectedMessage message={message} onFileClick={onFileClick} />;
   if (message.customType === "subagent_result") return <SubAgentResultMessage message={message} />;
+  if (message.customType === "buildfarm_result") return <BuildfarmResultMessage message={message} />;
   if (message.customType === "pi_command") return <div className="flex justify-center mb-3"><div className="max-w-[90%] bg-hacker-surface/80 border border-hacker-border rounded-lg px-4 py-2 text-xs text-hacker-text-dim text-left whitespace-pre-wrap font-mono">{message.content}</div></div>;
   if (message.customType === "git_notification") return <div className="flex justify-center mb-3"><div className="max-w-[90%] bg-hacker-surface/80 border border-hacker-border rounded-lg px-4 py-2 text-xs text-hacker-text-dim text-center whitespace-pre-wrap">{message.content}</div></div>;
   return (

@@ -40,6 +40,15 @@ import { previewTools } from "./preview-tools.js";
 // l'outil intégré du SDK, donc prioritaire) dont l'exécution passe par `bwrap`
 // quand le réglage .data/isolation.json est actif (relu à chaque appel).
 import { createIsolationBashTool } from "./isolation-bash-tool.js";
+// BUILDFARM (autotest en fond) : outils de l'orchestrateur (lancer_autotest /
+// arreter_autotest), déclencheur automatique de fin de tour et livraison du
+// rapport (customType `buildfarm_result`) dans le fil du projet.
+import { createBuildfarmTools } from "./buildfarm-tools.js";
+import {
+  deliverBuildfarmResultToSession,
+  notifyBuildfarmTurnEnded,
+  setBuildfarmDelivery,
+} from "./buildfarm.js";
 import { filterImagesForModel } from "./image-budget.js";
 // LOT 2 : correspondance clientMsgId (navigateur) → entrée de session, pour une
 // confirmation EXACTE des messages utilisateur dans pi_history.
@@ -403,6 +412,12 @@ export function rawEmitToSubscribers(event: AgentSessionEvent, projectId: string
   // n'a produit QUE de la réflexion, tronquée par le budget (cause racine PEH).
   // Pur log — aucune émission ni reprompt (pas de double facturation).
   warnIfThinkingOnlyTruncatedTurn(event, projectId);
+  // BUILDFARM : déclencheur AUTOMATIQUE de l'autotest en fond. Point de passage
+  // unique de tous les events (session principale ET enveloppes de délégation,
+  // comme le canal d'activité ci-dessus). Ne réagit qu'à la FIN D'UN RUN
+  // (`agent_settled` non avorté, ou `subagent_end`) — jamais à un simple delta
+  // de streaming. Best-effort : n'échoue jamais, ne bloque jamais.
+  notifyBuildfarmTurnEnded(event, projectId, sessionsByProject.get(projectId)?.cwd);
   for (const cb of eventCallbacks) {
     try { cb(event, projectId); } catch (e) { console.error("Event callback error:", e); }
   }
@@ -420,6 +435,26 @@ export function rawEmitToSubscribers(event: AgentSessionEvent, projectId: string
 registerSubagentEmitter((event, projectId) =>
   rawEmitToSubscribers(event as AgentSessionEvent, projectId)
 );
+
+// ── BUILDFARM : livraison du rapport d'autotest ──────────
+// Même décision que pour les résultats de sous-agents : c'est le BACKEND qui
+// livre, car la session du projet peut avoir été rechargée/disposée pendant le
+// job. La session est résolue AU MOMENT de la livraison ; l'échec est
+// best-effort et ne remonte jamais. `buildfarm.ts` n'importe pas le SDK : le
+// callback est injecté ici (un seul câblage, testable).
+setBuildfarmDelivery(async (projectId, report) => {
+  const state = sessionsByProject.get(projectId);
+  if (!state?.session) {
+    console.warn(`[buildfarm] No session for ${projectId} — rapport ${report.verdict} non livré`);
+    return;
+  }
+  try {
+    await deliverBuildfarmResultToSession(state.session as any, report, isSessionStreaming(projectId));
+    console.log(`[buildfarm] rapport livré pour ${projectId} (${report.verdict})`);
+  } catch (e: any) {
+    console.error(`[buildfarm] delivery failed for ${projectId}: ${e?.message || e}`);
+  }
+});
 
 // ── LOT 2a (renfort) : pont global de résolution cwd → projectId ──────────
 // L'extension harness-orchestrator (chargée par jiti, MÊME process) a besoin
@@ -765,6 +800,9 @@ When editing, respect each sub-project's folder. Each sub-project has its OWN gi
         ...memoryTools,
         createCommitDraftTool(projectId),
         ...previewTools,
+        // BUILDFARM : l'orchestrateur lance/arrête l'autotest à la demande
+        // (aucun bouton dans l'UI — décision utilisateur).
+        ...createBuildfarmTools(projectId),
         // Barrière A : `bash` confiné (bwrap) — même nom que l'outil intégré.
         createIsolationBashTool(cwd, projectId),
       ],

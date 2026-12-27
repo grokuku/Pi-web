@@ -2,6 +2,7 @@ import { useRef, useCallback, useEffect } from "react";
 import type { AssistantBlock, DisplayMessage, SubAgentRun, ToolCallInfo } from "../types";
 import { registerArchivedRuns, runFromActivity, toEpochMs } from "../stores/subagentRuns";
 import { extractSubagentResults } from "../utils/subagent-result";
+import { extractBuildfarmResult } from "../utils/buildfarm-result";
 // Filet de sécurité partagé « réflexion seule ⇒ réponse » : la MÊME règle doit
 // s'appliquer au live et à la conversion d'historique (sinon un rechargement
 // re-déclasserait ce que le live a promu).
@@ -335,6 +336,8 @@ export function convertHistoryToDisplayMessages(
           // `subagent_result` : métadonnées structurées (details.results) pour
           // l'en-tête repliable du message de résultat (cf. SubAgentResultMessage).
           subagentResults: extractSubagentResults((msg as any).customType, (msg as any).details),
+          // `buildfarm_result` : verdict + durée du rapport d'autotest (en-tête du message).
+          buildfarm: extractBuildfarmResult((msg as any).customType, (msg as any).details),
         });
       }
     }

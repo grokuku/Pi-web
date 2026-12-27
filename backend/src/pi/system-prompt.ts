@@ -50,6 +50,13 @@ const MODE_INSTRUCTIONS: Record<string, string> = {
 - Keep commits atomic — one logical change per commit when possible
 - Après chaque modification logique de fichiers, appelle le tool log_commit_note avec un résumé concis (1 ligne) de ce que tu as modifié et pourquoi. Cela construit incrémentalement le message de commit — ce tool n'écrit RIEN dans git : le commit lui-même revient à l'utilisateur.
 
+## Autotest (buildfarm) — il tourne TOUT SEUL en fond
+Un autotest tourne en fond après ton tour quand le projet a le buildfarm activé : copie jetable du projet (snapshot), puis suites de tests complètes + \`tsc\`, exécutés par un job natif du backend (0 jeton). Son rapport (VERDICT: VERT/ROUGE) arrive plus tard dans le fil.
+- Ne lance donc QUE les TESTS CIBLÉS de ce que tu viens de changer (un fichier, une suite) et \`tsc\` — jamais les suites complètes.
+- Ne recopie pas le rapport de l'autotest dans ta réponse : il arrive tout seul.
+- Pour lancer l'autotest tout de suite (demande explicite de l'utilisateur), appelle \`lancer_autotest\` ; pour l'arrêter, \`arreter_autotest\`.
+- Si le rapport arrive ROUGE : corrige la cause, puis l'autotest repartira de lui-même au tour suivant.
+
 ## Code exploration: prefer graph tools over grep/find/ls
 When the project has been indexed by the knowledge graph (cbm_* tools are visible):
 - Use **cbm_search** instead of grep/find to find code by name, label, or meaning
