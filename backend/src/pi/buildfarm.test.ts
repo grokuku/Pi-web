@@ -33,6 +33,8 @@ import {
   BUILDFARM_TIMEOUT_DEFAULT_S,
   BUILDFARM_TIMEOUT_ENV,
   DEFAULT_EXCLUSIONS,
+  HARNESS_MAX_STEPS,
+  MAX_STEPS,
   buildBuildfarmScript,
   buildInterruptedBuildfarmReport,
   buildfarmConfigFile,
@@ -296,6 +298,117 @@ describe("détection des commandes du projet", () => {
     const { steps } = detectBuildfarmCommands(group);
     expect(steps.map((s) => s.name)).toEqual(["Pi-Web/backend tests (vitest)", "Pi-Web/backend tsc"]);
     expect(steps[0].cwd).toBe("Pi-Web/backend");
+  });
+
+  // ── Élargissement 2026-12-28 : pytest en sous-dossier + harnais maison ──
+
+  it("pytest dans un SOUS-DOSSIER (conftest.py) ⇒ étape au dossier trouvé", () => {
+    const root = makeTmpDir();
+    mkdirSync(path.join(root, "service", "tests"), { recursive: true });
+    writeFileSync(path.join(root, "service", "tests", "conftest.py"), "");
+    writeFileSync(path.join(root, "service", "tests", "test_api.py"), "def test_ok(): pass\n");
+    const { steps } = detectBuildfarmCommands(root);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ name: "service tests (pytest)", cwd: "service", cmd: "python -m pytest -q" });
+    // Aucun `npx` dans une commande pytest.
+    expect(steps[0].cmd).not.toContain("npx");
+  });
+
+  it("pytest dans un sous-dossier : indices reconnus = pytest.ini, pyproject [tool.pytest.ini_options], tests/test_*.py", () => {
+    // pyproject.toml SANS configuration pytest ⇒ pas de pytest (évite le bruit).
+    const plain = makeTmpDir();
+    mkdirSync(path.join(plain, "tool"), { recursive: true });
+    writeFileSync(path.join(plain, "tool", "pyproject.toml"), "[project]\nname = 'tool'\n");
+    expect(detectBuildfarmCommands(plain).steps).toEqual([]);
+
+    const withOptions = makeTmpDir();
+    mkdirSync(path.join(withOptions, "tool"), { recursive: true });
+    writeFileSync(
+      path.join(withOptions, "tool", "pyproject.toml"),
+      "[project]\nname = 'tool'\n\n[tool.pytest.ini_options]\ntestpaths = ['tests']\n",
+    );
+    expect(detectBuildfarmCommands(withOptions).steps.map((s) => s.name)).toEqual([
+      "tool tests (pytest)",
+    ]);
+
+    const withPytestIni = makeTmpDir();
+    mkdirSync(path.join(withPytestIni, "tool"), { recursive: true });
+    writeFileSync(path.join(withPytestIni, "tool", "pytest.ini"), "[pytest]\n");
+    expect(detectBuildfarmCommands(withPytestIni).steps.map((s) => s.name)).toEqual([
+      "tool tests (pytest)",
+    ]);
+
+    // Dossier `tests/` portant des fichiers test_*.py (sans conftest ni pytest.ini).
+    const withTestsDir = makeTmpDir();
+    mkdirSync(path.join(withTestsDir, "tool", "tests"), { recursive: true });
+    writeFileSync(path.join(withTestsDir, "tool", "tests", "test_x.py"), "def test_a(): pass\n");
+    expect(detectBuildfarmCommands(withTestsDir).steps.map((s) => s.name)).toEqual([
+      "tool tests (pytest)",
+    ]);
+  });
+
+  it("pytest : pas de DOUBLON quand un ancêtre porte déjà l'étape (pytest collecte récursivement)", () => {
+    const root = makeTmpDir();
+    writeFileSync(path.join(root, "pyproject.toml"), "[tool.pytest.ini_options]\n");
+    mkdirSync(path.join(root, "service", "tests"), { recursive: true });
+    writeFileSync(path.join(root, "service", "tests", "conftest.py"), "");
+    writeFileSync(path.join(root, "service", "tests", "test_api.py"), "def test_ok(): pass\n");
+    const steps = detectBuildfarmCommands(root).steps;
+    expect(steps.map((s) => s.name)).toEqual(["tests (pytest)"]);
+    expect(steps[0].cwd).toBe(".");
+  });
+
+  it("harnais maison : `run*.sh` dans un dossier tests/ ⇒ étape `bash …`, bornée à 2", () => {
+    const root = makeTmpDir();
+    mkdirSync(path.join(root, "tests", "front"), { recursive: true });
+    writeFileSync(path.join(root, "tests", "front", "runall.sh"), "echo ok\n");
+    // Un `run*.sh` HORS dossier tests n'est PAS un harnais retenu.
+    mkdirSync(path.join(root, "scripts"), { recursive: true });
+    writeFileSync(path.join(root, "scripts", "run-local.sh"), "echo non\n");
+    // Un script de test au nom inattendu (`check.sh`) n'est pas retenu non plus.
+    writeFileSync(path.join(root, "tests", "front", "check.sh"), "echo non\n");
+
+    const { steps } = detectBuildfarmCommands(root);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ cwd: "." });
+    expect(steps[0].name).toBe("harnais tests/front/runall.sh");
+    expect(steps[0].cmd).toBe("bash 'tests/front/runall.sh'");
+  });
+
+  it("harnais maison : plafonné à HARNESS_MAX_STEPS (bruit borné)", () => {
+    const root = makeTmpDir();
+    mkdirSync(path.join(root, "tests"), { recursive: true });
+    for (const n of ["runall.sh", "run-a.sh", "run-b.sh"]) {
+      writeFileSync(path.join(root, "tests", n), "echo ok\n");
+    }
+    const steps = detectBuildfarmCommands(root).steps.filter((s) => s.name.startsWith("harnais "));
+    expect(steps).toHaveLength(HARNESS_MAX_STEPS);
+    // Ordre stable (alphabétique) : les 2 premiers.
+    expect(steps.map((s) => s.name)).toEqual([
+      "harnais tests/run-a.sh",
+      "harnais tests/run-b.sh",
+    ]);
+  });
+
+  it("le plafond MAX_STEPS laisse la place aux étapes élargies (12, pas 8)", () => {
+    expect(MAX_STEPS).toBe(12);
+    const root = makeTmpDir();
+    // 4 sous-projets × (vitest + tsc) + 2 harnais + pytest racine = 11 étapes.
+    for (let i = 0; i < 4; i++) {
+      const sub = path.join(root, `s${i}`);
+      mkdirSync(sub, { recursive: true });
+      writeFileSync(
+        path.join(sub, "package.json"),
+        JSON.stringify({ name: `s${i}`, dependencies: { vitest: "^1.0.0" } }),
+      );
+      writeFileSync(path.join(sub, "tsconfig.json"), "{}\n");
+    }
+    writeFileSync(path.join(root, "pytest.ini"), "[pytest]\n");
+    mkdirSync(path.join(root, "tests"), { recursive: true });
+    writeFileSync(path.join(root, "tests", "runall.sh"), "echo ok\n");
+    const steps = detectBuildfarmCommands(root).steps;
+    expect(steps.length).toBeLessThanOrEqual(MAX_STEPS);
+    expect(steps.map((s) => s.name)).toContain("tests (pytest)");
   });
 });
 

@@ -53,6 +53,7 @@ import {
   resolveBuildfarmTimeouts,
   resolveProjectBuildfarmConfig,
   detectBuildfarmCommands,
+  MAX_STEPS,
   type BuildfarmConfig,
 } from "../pi/buildfarm.js";
 import {
@@ -121,7 +122,9 @@ describe("serializeBuildfarmSettings — ce que l'interface affiche", () => {
   it("sans fichier : global actif, détection proposée, exclusions par défaut", () => {
     const view = serializeBuildfarmSettings(loadBuildfarmConfig(), registry.projects, detectBuildfarmCommands);
     expect(view.enabled).toBe(true);
-    expect(view.maxSteps).toBe(8);
+    // 12 depuis l'élargissement de la détection (pytest en sous-dossier + harnais
+    // `tests/…/run*.sh`) : un projet LIÉ cumule vite plus de 8 étapes.
+    expect(view.maxSteps).toBe(12);
     expect(view.defaultExclusions).toEqual(["node_modules", ".git", "dist", ".data", "*.tsbuildinfo"]);
     const rich = view.projects.find((p) => p.id === "pid-rich")!;
     expect(rich.enabled).toBe(true);
@@ -261,7 +264,7 @@ describe("validateBuildfarmSettingsPayload", () => {
   });
 
   it("trop d'étapes ⇒ SETTINGS_BUILDFARM_TOO_MANY_STEPS", () => {
-    const commandes = Array.from({ length: 9 }, (_, i) => ({ commande: `echo ${i}` }));
+    const commandes = Array.from({ length: MAX_STEPS + 1 }, (_, i) => ({ commande: `echo ${i}` }));
     const parsed = validateBuildfarmSettingsPayload({ enabled: true, projets: { "pid-rich": { commandes } } }, known);
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) expect(parsed.code).toBe("SETTINGS_BUILDFARM_TOO_MANY_STEPS");

@@ -52,7 +52,7 @@ const MODE_INSTRUCTIONS: Record<string, string> = {
 
 ## Autotest (buildfarm) — il tourne TOUT SEUL en fond
 Un autotest tourne en fond après ton tour quand le projet a le buildfarm activé : copie jetable du projet (snapshot), puis suites de tests complètes + \`tsc\`, exécutés par un job natif du backend (0 jeton). Son rapport (VERDICT: VERT/ROUGE) arrive plus tard dans le fil.
-- Ne lance donc QUE les TESTS CIBLÉS de ce que tu viens de changer (un fichier, une suite) et \`tsc\` — jamais les suites complètes.
+- Ne lance donc QUE les TESTS CIBLÉS de ce que tu viens de changer (un fichier, une suite) et \`tsc\` — jamais les suites complètes (tout \`pytest\`/\`vitest\`, \`npm test\` global, harnais du type \`tests/…/run*.sh\`), et ne les attends pas : le but est de ne pas bloquer la génération de code à cause des tests.
 - Ne recopie pas le rapport de l'autotest dans ta réponse : il arrive tout seul.
 - Pour lancer l'autotest tout de suite (demande explicite de l'utilisateur), appelle \`lancer_autotest\` ; pour l'arrêter, \`arreter_autotest\`.
 - Si le rapport arrive ROUGE : corrige la cause, puis l'autotest repartira de lui-même au tour suivant.
@@ -101,6 +101,13 @@ Tu es le chef de projet. Tu discutes avec l'utilisateur et délègues l'exécuti
 - Tu peux répondre directement aux questions simples (conseils, explications, clarifications).
 - Quand l'utilisateur signale un bug, délègue IMMÉDIATEMENT à la fonction appropriée (review pour investiguer, execute pour fixer). Ne fais pas de recherche toi-même.
 - Quand tu n'es pas sûr, demande à l'utilisateur.
+
+### Autotest (buildfarm) — il tourne TOUT SEUL en fond
+Un autotest tourne en fond après chaque tour quand le projet a le buildfarm activé : copie jetable du projet (snapshot), suites de tests complètes + \`tsc\`, exécutés par un job natif du backend (0 jeton). Son rapport (VERDICT: VERT/ROUGE) arrive tout seul dans le fil.
+- Ne demande JAMAIS à un sous-agent de lancer la suite complète : dans chaque \`task\`, précise « ne lance que des tests CIBLÉS sur ce que tu changes (+ \`tsc\` si TypeScript) ; la suite complète tourne en fond, ne l'attends pas ».
+- Le but : ne pas bloquer la génération de code à cause des tests. Ne fais jamais attendre un sous-agent sur une suite complète.
+- Pour lancer l'autotest tout de suite (demande explicite de l'utilisateur) : \`lancer_autotest\` ; pour l'arrêter : \`arreter_autotest\`.
+- Si le rapport arrive ROUGE : délègue la correction de la cause, puis l'autotest repartira de lui-même au tour suivant.
 
 ### Quand déléguer vs répondre directement
 - **Réponds directement** : questions simples, conseils, explications, clarifications, synthèse de résultats

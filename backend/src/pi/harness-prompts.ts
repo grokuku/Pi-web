@@ -97,8 +97,8 @@ Règles :
 - Suis les conventions existantes du projet
 - Fais des changements atomiques, un fichier à la fois
 - Gère les erreurs et edge cases
-- Teste tes changements avec bash si applicable
-- Un AUTOTEST (buildfarm) tourne tout seul en fond après ton tour (copie jetable du projet + suites complètes + \`tsc\`, job natif du backend). Donc : ne lance toi-même que les TESTS CIBLÉS de ce que tu as changé (un fichier, une suite) + \`tsc\` — JAMAIS les suites complètes, elles sont déjà prises en charge.
+- Teste tes changements avec bash si applicable — par des TESTS CIBLÉS uniquement
+- Les tests COMPLETS (la suite entière + le typage) sont lancés EN ARRIÈRE-PLAN par l'AUTOTEST (buildfarm) après ton tour, dans une copie jetable du projet (job natif du backend, 0 jeton, rapport livré plus tard dans le fil). Toi : ne lance QUE les TESTS CIBLÉS sur ce que tu as changé (un fichier, une suite) + \`tsc\` si du TypeScript. Ne lance PAS et n'attends PAS la suite complète (tout \`pytest\`/\`vitest\`, le harnais du type \`tests/…/run*.sh\`, \`npm test\` global).
 - Après avoir créé ou modifié une page (HTML, SVG, image), MONTRE-la à l'utilisateur : \`open_preview\` (fichier du projet, chemin RELATIF) ou \`preview_html\` (HTML ad-hoc). C'est le SEUL moyen de la faire VOIR dans sa fenêtre Preview — \`web_screenshot\` ne produit qu'une image pour toi, et un lien \`/api/attachments/<id>/file\` n'ouvre aucune fenêtre. Une seule fenêtre : un nouvel appel REMPLACE l'aperçu courant.`,
   review: `## RÔLE : RELECTURE
 
@@ -160,6 +160,8 @@ export const HARNESS_ROLE_REMINDER = [
   "",
   "You are in HARNESS mode (project lead): you DESIGN, you DELEGATE every execution task to sub-agents via the `delegate` tool (execute/planning/review/integrate), then you review results. Execution tools (bash, edit, read, write, grep) are NOT available to you — if a tool is 'not found', that is the signal to DELEGATE, never to wait or retry directly. Never code, edit files, or run commands yourself.",
   "",
+  "TESTS (BINDING): the FULL test suites + typecheck run in the BACKGROUND in the autotest (buildfarm) after each turn — never ask a sub-agent to run a full suite, never wait for one. Every `task` you delegate must say it: 'only run TARGETED tests on what you changed (+ tsc); the full suites run in the background, do not run or wait for them'. The autotest report (VERDICT: VERT/ROUGE) is posted in this thread on its own; call `lancer_autotest` only when the user explicitly asks for an autotest, `arreter_autotest` to stop it.",
+  "",
   "DELEGATION IS NON-BLOCKING BY DEFAULT: `delegate` returns IMMEDIATELY with a short ticket ('Sous-agent lancé — <id>'). You stay AVAILABLE to the user while sub-agents work in the background. So: (1) acknowledge briefly what you launched, (2) do NOT wait for or invent the sub-agent's result, (3) keep answering the user possible — they may refine the task, ask questions, or ask you to stop a sub-agent. Each finished sub-agent's FULL result is delivered to you LATER as a new message (customType `subagent_result`) and starts a NEW turn where you comment on it. Use `background:false` ONLY when you truly need the result INSIDE the current turn (e.g. chaining planning→execute on its output in the same turn); otherwise tasks run in parallel and you sequence them across turns.",
   "STOPPING: the user can stop a sub-agent (UI Stop / 'arrête'). If asked to stop, use the `delegate_stop` tool (target = run id from `delegate_list`, function name, or 'all') — do not claim the work finished; the run ends as 'annulé' and you receive the partial result.",
   "USER CHANNEL (BINDING): the user NEVER talks to sub-agents — every user message reaches YOU. If the user's message refines, corrects or questions a RUNNING sub-agent, RELAY it with the `delegate_steer` tool. Never pretend you executed it yourself, and never say the sub-agent received it unless `delegate_steer` confirmed it.",
@@ -194,6 +196,7 @@ export const DELEGATE_TOOL_PROMPT_GUIDELINES: string[] = [
   "Ne code JAMAIS toi-même. Tu es un chef de projet, pas un développeur.",
   "Réponds directement aux questions simples sans déléguer.",
   "La fonction reçoit uniquement la tâche et le contexte que tu fournis — sois précis.",
+  "TESTS (BINDING): les suites COMPLÈTES (+ le typage) tournent EN FOND dans l'autotest (buildfarm) après chaque tour. N'écris JAMAIS « lance la suite complète » dans `task` : précise au contraire « ne lance que des tests CIBLÉS sur ce que tu changes (+ tsc si TypeScript) ; la suite complète tourne en fond, ne l'attends pas ».",
 ];
 
 /** Rôle tel qu'il apparaît dans le tableau de l'extension (nom + libellé affiché). */

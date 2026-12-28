@@ -816,19 +816,31 @@ wss.on("connection", (ws: ExtendedWS) => {
 
   // ── Message handler ──
   ws.on("message", async (raw) => {
+    // (③ étanchéité) `projectId` lu dans le message et remonté ici pour que la
+    // trame `error` émise par le catch soit ROUTABLE : le frontend ignore
+    // désormais une erreur sans `projectId` (elle deviendrait silencieuse).
+    // Reste null tant que le message n'est pas analysé (JSON invalide) : le
+    // projectId n'est JAMAIS deviné (ni socket, ni abonnement).
+    let msgProjectId: string | null = null;
     try {
       const msg = JSON.parse(raw.toString());
+      msgProjectId = typeof msg?.projectId === "string" && msg.projectId ? msg.projectId : null;
       await handleWsMessage(ws, msg);
     } catch (e) {
       // P0 observabilité : trace persistante ; le miroir console reste actif
       // (docker logs) via logger.error.
       logger.error("ws", "WS message error", {
+        projectId: msgProjectId,
         error: e instanceof Error ? e.message : String(e),
         stack: e instanceof Error ? e.stack : undefined,
       });
       const errorMessage = e instanceof Error ? e.message : "Unknown error";
       ws.send(
-        JSON.stringify({ type: "error", error: errorMessage })
+        JSON.stringify(
+          msgProjectId
+            ? { type: "error", projectId: msgProjectId, error: errorMessage }
+            : { type: "error", error: errorMessage }
+        )
       );
     }
   });
@@ -887,7 +899,14 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
     }
     const project = getProject(pid);
     if (!project) {
-      ws.send(JSON.stringify({ type: "error", error: `Project not found: ${pid}`, code: "PROJECT_NOT_FOUND" }));
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          projectId: pid,
+          error: `Project not found: ${pid}`,
+          code: "PROJECT_NOT_FOUND",
+        })
+      );
       return null;
     }
     return project;
@@ -994,7 +1013,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
           stack: e?.stack,
         });
         ws.send(
-          JSON.stringify({ type: "error", error: `Failed to start Pi session: ${e.message}` })
+          JSON.stringify({ type: "error", projectId: pid, error: `Failed to start Pi session: ${e.message}` })
         );
       }
       break;
@@ -1150,14 +1169,16 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
       if (!requireProjectId()) break;
       const project = getProject(projectId);
       if (!project) {
-        ws.send(JSON.stringify({ type: "error", error: "Project not found" }));
+        ws.send(
+          JSON.stringify({ type: "error", projectId, error: `Project not found: ${projectId}`, code: "PROJECT_NOT_FOUND" })
+        );
         return;
       }
       try {
         const sessions = await listSessions(project.cwd, project.id);
         ws.send(JSON.stringify({ type: "pi_sessions_list", projectId, sessions }));
       } catch (e: any) {
-        ws.send(JSON.stringify({ type: "error", error: e.message }));
+        ws.send(JSON.stringify({ type: "error", projectId, error: e.message }));
       }
       break;
     }
@@ -1286,7 +1307,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
       try {
         await abortPi(pid);
       } catch (e: any) {
-        ws.send(JSON.stringify({ type: "error", error: e.message }));
+        ws.send(JSON.stringify({ type: "error", projectId: pid, error: e.message }));
       }
       break;
     }
@@ -1329,7 +1350,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
       try {
         await switchMode(mode, pid);
       } catch (e: any) {
-        ws.send(JSON.stringify({ type: "error", error: e.message }));
+        ws.send(JSON.stringify({ type: "error", projectId: pid, error: e.message }));
       }
       break;
     }
@@ -1410,7 +1431,9 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
       const { cwd } = msg;
       const project = getProject(pid);
       if (!project) {
-        ws.send(JSON.stringify({ type: "error", error: `Project not found: ${pid}` }));
+        ws.send(
+          JSON.stringify({ type: "error", projectId: pid, error: `Project not found: ${pid}`, code: "PROJECT_NOT_FOUND" })
+        );
         break;
       }
 
@@ -1422,6 +1445,7 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
         ws.send(
           JSON.stringify({
             type: "error",
+            projectId: pid,
             error: "Terminal cwd is not allowed for this project",
           })
         );
@@ -1475,15 +1499,18 @@ async function handleWsMessage(ws: ExtendedWS, msg: any) {
         await sendDesignToChat(pid, html, css);
         ws.send(JSON.stringify({ type: "design_sent_to_chat", projectId: pid }));
       } catch (e: any) {
-        ws.send(JSON.stringify({ type: "error", error: e.message }));
+        ws.send(JSON.stringify({ type: "error", projectId: pid, error: e.message }));
       }
       break;
     }
 
     default: {
+      // `projectId` joint quand le message en portait un (jamais deviné) : sans
+      // lui, le frontend ignore la trame.
       ws.send(
         JSON.stringify({
           type: "error",
+          ...(projectId ? { projectId } : {}),
           error: `Unknown message type: ${msg.type}`,
         })
       );

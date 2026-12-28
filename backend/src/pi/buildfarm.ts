@@ -98,8 +98,17 @@ export const BUILDFARM_STEP_TIMEOUT_MAX_S = 3600;
 /** Délai max par défaut (s) et limite par étape par défaut (s). */
 export const BUILDFARM_TIMEOUT_DEFAULT_S = Math.round(BUILDFARM_TIMEOUT_MS / 1000);
 export const BUILDFARM_STEP_TIMEOUT_DEFAULT_S = Math.round(BUILDFARM_STEP_TIMEOUT_MS / 1000);
-/** Nombre maximum d'étapes retenues par la détection. */
-export const MAX_STEPS = 8;
+/**
+ * Nombre maximum d'étapes retenues par la détection.
+ *
+ * 12 (et non 8) depuis que la détection couvre aussi `pytest` dans les
+ * SOUS-DOSSIERS et les harnais maison `tests/…/run*.sh` : un projet LIÉ
+ * (workspace de symlinks, type « Pi-Web linked ») cumule facilement
+ * vitest + tsc par sous-projet + pytest + harnais (9 étapes déjà atteintes
+ * avant cet élargissement, la dernière était silencieusement perdue).
+ * Le délai max du job (`timeoutSec`) reste le garde-fou de durée.
+ */
+export const MAX_STEPS = 12;
 /** Taille maximale gardée d'un journal d'étape (octets, on garde la FIN). */
 export const STEP_LOG_MAX_BYTES = 256 * 1024;
 /** Taille maximale d'un journal relu et mis dans le rapport (chars). */
@@ -122,6 +131,15 @@ export const DETECTION_MAX_DEPTH = 2;
 const DETECTION_MAX_DIRS = 40;
 /** Dossiers jamais parcourus par la détection. */
 const DETECTION_SKIP = new Set(["node_modules", ".git", "dist", ".data", "build", "coverage"]);
+/**
+ * Nombre maximum de harnais maison (`tests/…/run*.sh`) retenus.
+ * Un harnais est une devinette (motif de nom) : on borne le bruit à 2 étapes.
+ */
+export const HARNESS_MAX_STEPS = 2;
+/** Motif d'un harnais maison : un script `run*.sh` (nom commençant par « run »). */
+const HARNESS_SCRIPT_RE = /^run[A-Za-z0-9._-]*\.sh$/;
+/** Configuration pytest explicite dans un `pyproject.toml` (table dédiée). */
+const PYPROJECT_PYTEST_RE = /^[ \t]*\[tool\.pytest\.ini_options\]/m;
 /** Garde-fou de l'empreinte : nombre maximum d'entrées parcourues. */
 const FINGERPRINT_MAX_ENTRIES = 20_000;
 
@@ -310,6 +328,73 @@ function readJsonFile(file: string): any | null {
   }
 }
 
+/** Contenu texte d'un fichier (`null` si absent ou illisible). */
+function readTextFile(file: string): string | null {
+  try {
+    if (!existsSync(file)) return null;
+    return readFileSync(file, "utf-8");
+  } catch {
+    return null;
+  }
+}
+
+/** Le dossier porte-t-il des fichiers de test Python (`test_*.py` / `*_test.py`) ? */
+function hasPythonTestFiles(abs: string): boolean {
+  try {
+    return readdirSync(abs).some((name) => /^(?:test_.+|[A-Za-z0-9_]+_test)\.py$/.test(name));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Indice pytest d'un dossier — règle des SOUS-DOSSIERS (plus stricte qu'à la
+ * racine, où la simple présence de `pyproject.toml`/`pytest.ini` suffit) :
+ * `pytest.ini`, `conftest.py`, un `pyproject.toml` déclarant
+ * `[tool.pytest.ini_options]`, ou un sous-dossier `tests/` contenant des
+ * fichiers de test Python. Sans cette prudence, chaque dossier portant un
+ * `pyproject.toml` (outillage, packaging) lancerait un pytest vide.
+ */
+function hasPytestSignal(abs: string): boolean {
+  if (existsSync(path.join(abs, "pytest.ini"))) return true;
+  if (existsSync(path.join(abs, "conftest.py"))) return true;
+  const pyproject = readTextFile(path.join(abs, "pyproject.toml"));
+  if (pyproject !== null && PYPROJECT_PYTEST_RE.test(pyproject)) return true;
+  const testsDir = path.join(abs, "tests");
+  return isDirectory(testsDir) && hasPythonTestFiles(testsDir);
+}
+
+/**
+ * Le dossier est-il DÉJÀ couvert par une étape pytest (lui-même ou un ancêtre) ?
+ * `pytest` collecte récursivement : une étape par sous-dossier ferait tourner
+ * deux fois les mêmes tests.
+ */
+function isCoveredByPytestDir(dir: string, pytestDirs: string[]): boolean {
+  return pytestDirs.some((p) => p === "." || dir === p || dir.startsWith(`${p}/`));
+}
+
+/** Scripts harnais (`run*.sh`) d'un dossier — fichiers réguliers, noms triés. */
+function listHarnessScripts(abs: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(abs).filter((name) => HARNESS_SCRIPT_RE.test(name)).sort();
+  } catch {
+    return [];
+  }
+  return names.filter((name) => {
+    try {
+      return statSync(path.join(abs, name)).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Le dossier est-il un dossier `tests` (ou situé dans un) ? */
+function inTestsFolder(rel: string): boolean {
+  return rel !== "." && rel.split("/").includes("tests");
+}
+
 function hasDep(pkg: any, name: string): boolean {
   return !!(
     pkg &&
@@ -361,16 +446,25 @@ function collectCandidateDirs(root: string, maxDepth: number = DETECTION_MAX_DEP
 /**
  * Détecte les commandes de test/typecheck d'un projet (lecture seule, aucune
  * exécution). Couvre : `package.json` (vitest / `npm test`), `tsc --noEmit`,
- * `pytest`, `cargo test`. Un projet sans rien de tout cela ⇒ `steps` vide
+ * `pytest` (racine ET sous-dossiers), les harnais maison `tests/…/run*.sh`,
+ * `cargo test` (racine). Un projet sans rien de tout cela ⇒ `steps` vide
  * (aucun job ne sera lancé — comportement voulu).
  */
 export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection {
   const root = path.resolve(projectRoot || ".");
   const steps: BuildfarmStep[] = [];
   const nodeModulesDirs: string[] = [];
+  /** Dossiers portant déjà une étape pytest (anti-doublon par ancêtre). */
+  const pytestDirs: string[] = [];
+  /** Harnais maison repérés (chemins relatifs, ordre stable). */
+  const harnessCandidates: string[] = [];
+  let dropped = 0;
   const push = (step: BuildfarmStep): void => {
-    if (steps.length >= MAX_STEPS) return;
     if (steps.some((s) => s.name === step.name)) return;
+    if (steps.length >= MAX_STEPS) {
+      dropped += 1;
+      return;
+    }
     steps.push(step);
   };
 
@@ -405,17 +499,52 @@ export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection
     if (existsSync(path.join(abs, "tsconfig.json"))) {
       push({ name: `${label} tsc`, cwd: dir, cmd: "npx --no-install tsc --noEmit -p ." });
     }
+
+    // pytest : à la RACINE les indices historiques (`pyproject.toml` ou
+    // `pytest.ini`, même sans configuration pytest — comportement inchangé) ;
+    // dans les SOUS-DOSSIERS les indices stricts (`hasPytestSignal`). Un dossier
+    // déjà couvert par une étape pytest d'un ancêtre n'en reçoit pas
+    // (pytest collecte récursivement). La commande reste `python -m pytest -q`
+    // (aucun `npx`, aucun téléchargement).
+    const rootPytestConfig =
+      dir === "." &&
+      (existsSync(path.join(abs, "pyproject.toml")) || existsSync(path.join(abs, "pytest.ini")));
+    if (!isCoveredByPytestDir(dir, pytestDirs) && (rootPytestConfig || hasPytestSignal(abs))) {
+      pytestDirs.push(dir);
+      push({
+        name: dir === "." ? "tests (pytest)" : `${label} tests (pytest)`,
+        cwd: dir,
+        cmd: "python -m pytest -q",
+      });
+    }
+
+    // Harnais maison : un script `run*.sh` dans un dossier `tests` (ex.
+    // `tests/front/runall.sh`). Motif étroit (nom exact, dossier `tests`,
+    // profondeur de parcours bornée) et nombre d'étapes borné (HARNESS_MAX_STEPS) :
+    // ces étapes sont exécutées par défaut, on refuse donc les devinettes larges.
+    if (inTestsFolder(dir)) {
+      for (const script of listHarnessScripts(abs)) harnessCandidates.push(`${dir}/${script}`);
+    }
   }
 
-  if (existsSync(path.join(root, "pyproject.toml")) || existsSync(path.join(root, "pytest.ini"))) {
-    push({ name: "tests (pytest)", cwd: ".", cmd: "python -m pytest -q" });
+  // Harnais : APRÈS les étapes de tests/typage détectées sur des indices sûrs.
+  // Exécuté par `bash` (le bit exécutable n'est pas requis).
+  for (const scriptRel of harnessCandidates.slice(0, HARNESS_MAX_STEPS)) {
+    push({ name: `harnais ${scriptRel}`, cwd: ".", cmd: `bash ${shQuote(scriptRel)}` });
   }
+
   if (existsSync(path.join(root, "Cargo.toml"))) {
     push({
       name: "tests (cargo)",
       cwd: ".",
       cmd: "cargo test --quiet --target-dir /var/tmp/pi-bf-target",
     });
+  }
+
+  if (dropped > 0) {
+    console.warn(
+      `[buildfarm] detection: ${dropped} step(s) dropped (MAX_STEPS=${MAX_STEPS}) — raise MAX_STEPS or configure the commands manually`,
+    );
   }
 
   return { steps, nodeModulesDirs };

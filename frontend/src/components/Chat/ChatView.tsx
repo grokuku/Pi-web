@@ -275,6 +275,11 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   // de projet) était avalée elle aussi : l'historique affiché restait
   // tronqué/périmé jusqu'à un reload complet (« les récents manquent »).
   const clearedAtRef = useRef(0);
+  // (③ étanchéité) PROJET du /new ou /clear : la fenêtre d'ignorance du
+  // pi_history ne vaut que pour CE projet (avant, le premier pi_history de
+  // n'importe quel projet — y compris un projet qu'on venait d'ouvrir — était
+  // avalé pendant les 10 s qui suivaient une commande lancée ailleurs).
+  const clearedProjectRef = useRef<string | null>(null);
   // Ajustement 2 : horodate de la dernière reconnexion WS (_ws_reconnect — émis
   // par useWebSocket à CHAQUE reconnexion, JAMAIS à la première connexion).
   // Un pi_history arrivant dans RESYNC_FEEDBACK_WINDOW_MS après ce signal est
@@ -386,13 +391,27 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     // doivent jamais laisser un bandeau orphelin).
     retryStateRef.current = null;
     setRetryState(null);
+    // (③ étanchéité) La fenêtre « pi_history à ignorer après /new ou /clear »
+    // est propre au projet où la commande a été lancée : elle est refermée au
+    // changement de projet (sinon le premier pi_history du projet qu'on ouvre
+    // dans les 10 s était écarté, et son fil restait périmé).
+    justClearedRef.current = false;
+    clearedAtRef.current = 0;
+    clearedProjectRef.current = null;
     const prevId = prevProjectIdRef.current;
     if (prevId && prevId !== projectId) {
-      chatHistory.saveMessagesFor(messagesRef.current, prevId);
+      // (② étanchéité) Instantané FIGÉ du fil affiché, écrit sous la clé du
+      // projet QUITTÉ (`prevId`, pas le `projectId` du render) : la bascule de
+      // l'état `messages` vers le projet suivant a lieu APRÈS (setMessages
+      // ci-dessous), donc ce que porte `messagesRef` à cet instant est bien le
+      // fil de `prevId`. Le garde `prevId !== projectId` ci-dessus interdit
+      // d'écrire le fil d'un projet sous la clé de l'autre.
+      const leaving = messagesRef.current;
+      chatHistory.saveMessagesFor(leaving, prevId);
       // Snapshot du fil QUITTÉ : écrit AVANT de vider le ref (sinon un
       // changement de projet rapide — avant le debounce de 500 ms — laissait
       // le fil précédent sans cache).
-      void writeThreadCache(prevId, messagesRef.current);
+      void writeThreadCache(prevId, leaving);
       // Also persist assistantId for the project we're leaving
       chatHistory.setAssistantIdFor(prevId, currentAssistantIdRef.current);
       // LOT 2b (étanchéité) : on purge les runs TERMINÉS du projet QUITTÉ (les
@@ -536,17 +555,27 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // changement de projet — qui ne doit PAS être avalée, sinon l'UI reste
       // bloquée sur un état périmé et les derniers messages disparaissent).
       if (justClearedRef.current) {
-        if (Date.now() - clearedAtRef.current < 10_000) {
-          // (fix silence) Une resync ÉCARTÉE n'est jamais silencieuse.
-          console.warn(`[history] resync ignorée pour ${pid}: pi_history reçu ${Date.now() - clearedAtRef.current} ms après un /new ou /clear (fenêtre de 10 s) — ${msg.messages.length} message(s)`);
+        // (③ étanchéité) Le /new ou /clear ne concerne QUE son projet : un
+        // pi_history d'un AUTRE projet n'est jamais écarté (avant, le premier
+        // pi_history de n'importe quel projet dans les 10 s était jeté).
+        const clearedPid = clearedProjectRef.current;
+        if (clearedPid !== null && clearedPid !== pid) {
+          console.warn(`[history] pi_history pour ${pid} : fenêtre /new//clear encore ouverte pour ${clearedPid} — non concerné, appliqué`);
+        } else {
+          if (Date.now() - clearedAtRef.current < 10_000) {
+            // (fix silence) Une resync ÉCARTÉE n'est jamais silencieuse.
+            console.warn(`[history] resync ignorée pour ${pid}: pi_history reçu ${Date.now() - clearedAtRef.current} ms après un /new ou /clear (fenêtre de 10 s) — ${msg.messages.length} message(s)`);
+            justClearedRef.current = false;
+            clearedAtRef.current = 0;
+            clearedProjectRef.current = null;
+            return;
+          }
+          // Resync tardive (> 10 s après le clear) : c'est un vrai état backend,
+          // on l'applique et on nettoie le flag.
           justClearedRef.current = false;
           clearedAtRef.current = 0;
-          return;
+          clearedProjectRef.current = null;
         }
-        // Resync tardive (> 10 s après le clear) : c'est un vrai état backend,
-        // on l'applique et on nettoie le flag.
-        justClearedRef.current = false;
-        clearedAtRef.current = 0;
       }
 
       // État de RÉFÉRENCE pour la préservation des messages en vol.
@@ -1280,12 +1309,19 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // de cet effet peut être en retard d'un render sur le nouveau projet (un
       // résultat de commande du projet quitté s'écrirait sinon dans le fil
       // affiché).
-      if (msg.projectId && msg.projectId !== currentProjectIdRef.current) return;
+      // (①③ étanchéité) `projectId` EXIGÉ : un résultat de commande sans
+      // projectId (ou d'un autre projet) n'entre pas dans le fil affiché —
+      // avant, un `msg.projectId` ABSENT passait la garde.
+      if (!msg.projectId || msg.projectId !== currentProjectIdRef.current) {
+        console.warn(`[chat] pi_command_result ignoré : projectId=${msg.projectId ?? "absent"}, projet affiché=${currentProjectIdRef.current}`);
+        return;
+      }
       if (msg.result) setMessages(prev => [...prev, { id:`cmd-${Date.now()}`, role:"user", content:msg.result, thinking:"", toolCalls:[], timestamp:Date.now(), customType:"pi_command", display:true }]);
       if (msg.command === "clear" || msg.command === "new") {
         setMessages([]);
         justClearedRef.current = true;
         clearedAtRef.current = Date.now();
+        clearedProjectRef.current = msg.projectId;
       }
       if (msg.command === "quit") onQuit?.();
     });
@@ -1299,7 +1335,12 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     const unsub = on("error", (msg: any) => {
       // (① étanchéité) projet AFFICHÉ lu dans la ref synchrone (cf. commentaire
       // de `pi_command_result`) : l'erreur d'un autre projet ne s'affiche pas.
-      if (msg.projectId && msg.projectId !== currentProjectIdRef.current) return;
+      // (①③ étanchéité) `projectId` EXIGÉ (idem pi_command_result) : une
+      // erreur sans projet ne s'affiche pas dans le bandeau du projet affiché.
+      if (!msg.projectId || msg.projectId !== currentProjectIdRef.current) {
+        console.warn(`[chat] erreur WS ignorée : projectId=${msg.projectId ?? "absent"}, projet affiché=${currentProjectIdRef.current}`);
+        return;
+      }
       const text = typeof msg.error === "string" ? msg.error : t('chat.serverError');
       setError(text);
     });
@@ -1333,6 +1374,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
 
   // ── Send ──
   const handleSend = useCallback(async (text: string, attachments: Attachment[]) => {
+    // (② étanchéité) L'envoi appartient au projet dont ce composer dépend : si
+    // le projet AFFICHÉ a changé depuis (fermeture périmée), on n'ajoute rien
+    // au fil affiché et on n'envoie rien.
+    if (projectId !== currentProjectIdRef.current) {
+      console.warn(`[chat] envoi ignoré : projet affiché=${currentProjectIdRef.current}, envoi destiné à ${projectId}`);
+      return;
+    }
     const uploadErrors = attachments.filter(a => a.uploadStatus === "error");
     if (uploadErrors.length > 0) { setError(t('upload.failedWith', uploadErrors.map(a => a.name).join(", "))); return; }
     const uploading = attachments.filter(a => a.uploadStatus === "uploading");
@@ -1397,6 +1445,10 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // ref, cf. useChatHistory.saveMessagesFor) : aucune I/O, aucun coût.
       const optimisticTs = Date.now();
       setMessages(prev => {
+        // (② étanchéité) Garde RE-VÉRIFIÉE ici : cet updater peut s'exécuter
+        // dans un render ULTÉRIEUR (celui de la bascule de projet) → on
+        // n'ajoute alors rien au fil affiché et on n'écrit pas le store.
+        if (projectId !== currentProjectIdRef.current) return prev;
         const next = appendMessageDedup(prev, { id: clientMsgId, clientMsgId, role:"user", content:display, thinking:"", toolCalls:[], timestamp: optimisticTs, images:imageAttachments.length>0?imageAttachments:undefined, attachmentRefs:attachmentRefs.length>0?attachmentRefs:undefined });
         chatHistory.saveMessagesFor(next, projectId);
         return next;
@@ -1427,6 +1479,27 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       }
     }
 
+    // (② étanchéité) Les `await` ci-dessus (lecture des images jointes) peuvent
+    // durer : si le projet AFFICHÉ a changé entre-temps, l'envoi est ABANDONNÉ
+    // (choix : l'utilisateur regarde un autre projet, aucun message ne doit
+    // partir dans celui qu'il a quitté) et la bulle optimiste est retirée du
+    // store du projet d'origine (sinon elle réapparaîtrait à son retour).
+    if (projectId !== currentProjectIdRef.current) {
+      console.warn(`[chat] envoi abandonné : projet affiché=${currentProjectIdRef.current}, envoi destiné à ${projectId}`);
+      if (!isSlash) {
+        const own = chatHistory.getMessagesFor(projectId);
+        const kept = own.filter(m => m.id !== clientMsgId && m.clientMsgId !== clientMsgId);
+        if (kept.length !== own.length) {
+          chatHistory.saveMessagesFor(kept, projectId);
+          // Le snapshot de cache du projet quitté a été écrit À LA BASCULE
+          // (donc avec la bulle optimiste) : on le réécrit sans elle, sinon
+          // elle réapparaîtrait au retour sur ce projet.
+          if (!localCacheDisabledRef.current) void writeThreadCache(projectId, kept);
+        }
+      }
+      return;
+    }
+
     // Pendant le streaming, envoyer comme steer au lieu de prompt
     // Le steer est injecté par le Pi SDK entre les appels d'outils.
     // P4 : le choix dépend de l'état de streaming RE-QUALIFIÉ depuis le backend
@@ -1454,7 +1527,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       pinnedToBottomRef.current = true;
       scrollToBottomInstant();
     });
-  }, [send, projectId, activeMode, isStreaming, t]);
+  }, [send, projectId, activeMode, isStreaming, t, writeThreadCache]);
 
   // ── (C2) Bouton « Réessayer » des erreurs fournisseur ──
   // Renvoie le message utilisateur d'origine via le canal d'envoi EXISTANT
@@ -1610,7 +1683,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
 
       {localCacheWriteFailed && <LocalCacheWriteFailedBanner />}
 
+      {/* (① étanchéité) `key={projectId}` : le composer (texte + pièces jointes
+          en cours de téléversement) est RECRÉÉ au changement de projet. Sans
+          clé, le brouillon tapé dans A partait dans B, et une pièce jointe
+          téléversée pour A était envoyée à B. Choix assumé : le brouillon
+          d'un projet est perdu quand on change de projet (jamais mélangé). */}
       <ChatInputArea
+        key={projectId}
         onSend={handleSend}
         onAbort={onAbort}
         projectId={projectId}
