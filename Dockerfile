@@ -241,7 +241,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ⚠ PRÉ-REQUIS (README upstream) : Linux x86-64, glibc 2.27+, Clang 16+ (bloc
 # ci-dessus) ; le CPU doit être Haswell / Zen ou plus récent (`BLOOD_CPU=generic`
 # pour du matériel plus ancien).
-ARG BLOOD_VERSION=0.0.22
+ARG BLOOD_VERSION=0.0.25
 RUN set -eu; \
     asset="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"; \
     url="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}"; \

@@ -35,7 +35,7 @@ les ignorer* (adaptation possible si la lib est installée ailleurs).
 |---|---|
 | `pi-web-ui` | Conventions d'interface de Pi-Web : thème (briques `tokens` vendorisées), icônes via `HolafIcon`, règle du repli des blocs de détail. |
 | `pi-web-cbm` | Pièges vérifiés du graphe CBM (coalesce, symlinks, workspaces liés, cross-repo-intelligence, daemon indisponible…) — complément de la skill `codebase-memory`. |
-| `blood` | Le langage Blood (pré-alpha, `anomalyco/blood`) : syntaxe, boucle de travail (`blood test`/`check`/`lint`/`build`), pièges, et renvois vers `references/*.md`. Copiée telle quelle de la release épinglée dans l'image (`share/skill/` de l'archive Blood) — voir « Mettre à jour Blood » dans le README. |
+| `blood` | Le langage Blood (pré-alpha, `anomalyco/blood`) : syntaxe, boucle de travail (`blood test`/`check`/`lint`/`build`), pièges, renvois vers `references/*.md` et programmes complets dans `examples/` (`hello.blood`, `tour.blood`, `cli/`…). Copiée telle quelle de la release épinglée dans l'image (`share/skill/` de l'archive Blood) — voir « Mettre à jour Blood » dans le README. |
 
 ⚠️ La skill `codebase-memory` **n'est pas livrée par Pi-Web** : elle est générée
 par le binaire CBM (`codebase-memory-mcp`) à chaque installation/mise à jour.

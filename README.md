@@ -105,7 +105,7 @@ The image ships the **Blood** compiler ([`anomalyco/blood`](https://github.com/a
 
 **Upgrading Blood** — two ways, no checksum to copy:
 
-1. **GitHub Actions (no file to edit):** Actions → `CI image (validate & publish :test)` → *Run workflow* → fill `blood_version` (e.g. `0.0.23`) → the build receives `--build-arg BLOOD_VERSION=…`.
+1. **GitHub Actions (no file to edit):** Actions → `CI image (validate & publish :test)` → *Run workflow* → fill `blood_version` (e.g. `0.0.25`) → the build receives `--build-arg BLOOD_VERSION=…`.
 2. **In the repo:** change `ARG BLOOD_VERSION=` in the `Dockerfile` (single source of truth) and push to `main`.
 
 The release's `SHA256SUMS.txt` is downloaded and verified before extraction (a missing asset name or a tampered archive fails the build), and `blood --version` runs at the end of the image build. The bundled skill `skills/blood/` comes from the same release (`share/skill/` in the archive): copy it over when you bump the version, otherwise it describes the previous syntax.
