@@ -504,8 +504,11 @@ export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection
     // `pytest.ini`, même sans configuration pytest — comportement inchangé) ;
     // dans les SOUS-DOSSIERS les indices stricts (`hasPytestSignal`). Un dossier
     // déjà couvert par une étape pytest d'un ancêtre n'en reçoit pas
-    // (pytest collecte récursivement). La commande reste `python -m pytest -q`
-    // (aucun `npx`, aucun téléchargement).
+    // (pytest collecte récursivement). La commande reste `python3 -m pytest -q`
+    // (aucun `npx`, aucun téléchargement). `python3` et NON `python` : l'image
+    // n'installe pas `python-is-python3` (`python` n'existe pas dans le bac à
+    // sable — 127), seul `/usr/bin/python3` est là ; `python3-pytest` est
+    // installé par le bloc « Python » du Dockerfile.
     const rootPytestConfig =
       dir === "." &&
       (existsSync(path.join(abs, "pyproject.toml")) || existsSync(path.join(abs, "pytest.ini")));
@@ -514,7 +517,7 @@ export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection
       push({
         name: dir === "." ? "tests (pytest)" : `${label} tests (pytest)`,
         cwd: dir,
-        cmd: "python -m pytest -q",
+        cmd: "python3 -m pytest -q",
       });
     }
 

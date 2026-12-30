@@ -276,6 +276,24 @@ ENV BLOOD_PKG_CACHE=/tmp/.blood-pkgs
 # de télécharger un autre compilateur au milieu de l'appel.
 ENV BLOOD_TOOLCHAIN=local
 
+# ─── Python : pytest (étape `pytest` du buildfarm) ───────────────────────
+# `python3` est déjà là (bloc « light », dépendance de build-essential), mais
+# NI pytest NI pip : la commande `python3 -m pytest -q` émise par la détection
+# du buildfarm (backend/src/pi/buildfarm.ts) échouait donc toujours
+# (« No module named pytest » ⇒ verdict ROUGE) sur un projet Python.
+# `python3-pytest` : paquet de bookworm main, aucune source tierce, aucune clé
+# APT. `python3-pip` : pour qu'un projet qui en a besoin trouve `pip3` (attention
+# PEP 668 : sur Debian 12 un `pip3 install` global exige
+# `--break-system-packages`, préférer `pip3 install --user` ou un venv).
+# Bloc SÉPARÉ et placé APRÈS les blocs Go/CBM/Chromium/Clang/Blood : les
+# couches déjà construites (téléchargements) restent en cache, seuls les COPY
+# finaux sont rejoués. `--no-install-recommends` : contrat du fichier, maintenu.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3-pytest \
+        python3-pip \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pytest --version
+
 WORKDIR /app
 
 COPY VERSION ./VERSION

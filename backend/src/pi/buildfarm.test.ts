@@ -275,7 +275,9 @@ describe("détection des commandes du projet", () => {
   it("pytest et cargo sont détectés à la racine", () => {
     const py = makeTmpDir();
     writeFileSync(path.join(py, "pyproject.toml"), "");
-    expect(detectBuildfarmCommands(py).steps.map((s) => s.name)).toContain("tests (pytest)");
+    const pySteps = detectBuildfarmCommands(py).steps;
+    expect(pySteps.map((s) => s.name)).toContain("tests (pytest)");
+    expect(pySteps.find((s) => s.name === "tests (pytest)")?.cmd).toBe("python3 -m pytest -q");
 
     const rust = makeTmpDir();
     writeFileSync(path.join(rust, "Cargo.toml"), "");
@@ -309,7 +311,10 @@ describe("détection des commandes du projet", () => {
     writeFileSync(path.join(root, "service", "tests", "test_api.py"), "def test_ok(): pass\n");
     const { steps } = detectBuildfarmCommands(root);
     expect(steps).toHaveLength(1);
-    expect(steps[0]).toMatchObject({ name: "service tests (pytest)", cwd: "service", cmd: "python -m pytest -q" });
+    expect(steps[0]).toMatchObject({ name: "service tests (pytest)", cwd: "service", cmd: "python3 -m pytest -q" });
+    // `python3` et non `python` : l'image n'installe pas `python-is-python3`
+    // (`python` est introuvable dans le bac à sable), seul /usr/bin/python3 existe.
+    expect(steps[0].cmd.startsWith("python3 ")).toBe(true);
     // Aucun `npx` dans une commande pytest.
     expect(steps[0].cmd).not.toContain("npx");
   });
