@@ -862,7 +862,9 @@ export const en = {
       maxStepsHint: (n: string) => `Maximum ${n} commands per autotest.`,
       exclusionsTitle: "SNAPSHOT EXCLUSIONS (TAR)",
       exclusionsHint: "Separated by spaces or commas. Defaults:",
-      exclusionsPlaceholder: "node_modules .git dist .data *.tsbuildinfo",
+      exclusionsCustomWarning:
+        "This project has its own exclusion list: it REPLACES the default list (no merge) — remember to put .gradle build local.properties back if the project is Gradle/Android.",
+      exclusionsPlaceholder: "node_modules .git dist .data *.tsbuildinfo .gradle build local.properties",
       previewTitle: "PREVIEW — STEPS OF THE NEXT AUTOTEST",
       previewEmpty: "No step: the buildfarm will run nothing for this project.",
       timeoutsTitle: "TIMEOUTS",
@@ -876,6 +878,14 @@ export const en = {
       timeoutInvalid: "Invalid timeout: give a whole number of minutes within the stated bounds.",
       timeoutEnvOverride:
         "The server enforces the maximum duration through the PIWEB_BUILDFARM_TIMEOUT_MS variable: the value saved here is kept, but the variable wins.",
+      projectTimeoutsTitle: "TIMEOUTS OF THIS PROJECT (they replace the global ones)",
+      projectTimeoutLabel: "Maximum autotest duration (minutes)",
+      projectStepTimeoutLabel: "Maximum duration per step (minutes)",
+      projectTimeoutPlaceholder: "global",
+      projectTimeoutHint: (globalMin: string) =>
+        `Empty field ⇒ the global timeout applies (${globalMin} min). Otherwise this project's value replaces the global one.`,
+      projectTimeoutInvalid:
+        "Invalid project timeout: leave the field empty (global timeout) or give a whole number of minutes within the bounds.",
       save: "Save",
       saving: "Saving…",
       saved: "Saved",

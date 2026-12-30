@@ -50,6 +50,10 @@ function viewFixture(overrides: any = {}) {
         commandes: null,
         exclusions: DEFAULT_EXCLUSIONS,
         exclusionsCustom: false,
+        timeoutSec: null,
+        stepTimeoutSec: null,
+        effectiveTimeoutSec: 1200,
+        effectiveStepTimeoutSec: 300,
         detection: {
           steps: [{ name: "racine tests (vitest)", cwd: ".", cmd: "npx vitest run" }],
           nodeModulesDirs: ["."],
@@ -66,6 +70,10 @@ function viewFixture(overrides: any = {}) {
         commandes: null,
         exclusions: DEFAULT_EXCLUSIONS,
         exclusionsCustom: false,
+        timeoutSec: null,
+        stepTimeoutSec: null,
+        effectiveTimeoutSec: 1200,
+        effectiveStepTimeoutSec: 300,
         detection: {
           steps: [
             { name: "Pi-Web/backend tests (vitest)", cwd: "Pi-Web/backend", cmd: "npx vitest run" },
@@ -388,5 +396,99 @@ describe("BuildfarmTab — délais (délai max + délai par étape)", () => {
     await waitFor(() => expect(timeout.value).toBe("20"));
     fireEvent.click(screen.getByTestId("buildfarm-save"));
     await waitFor(() => expect(screen.getByText(/invalid buildfarm timeout/i)).toBeTruthy());
+  });
+});
+
+describe("BuildfarmTab — délais PAR PROJET (remplacent les délais globaux)", () => {
+  it("deux champs par projet ; vide = délai global (placeholder + aide)", async () => {
+    stubFetch(viewFixture());
+    renderTab();
+    const timeout = (await screen.findByTestId(
+      "buildfarm-project-timeout-pid-a",
+    )) as HTMLInputElement;
+    const step = screen.getByTestId("buildfarm-project-step-timeout-pid-a") as HTMLInputElement;
+    expect(timeout.value).toBe("");
+    expect(step.value).toBe("");
+    expect(timeout.placeholder).toBe("global");
+    expect(
+      screen.getAllByText(/Empty field ⇒ the global timeout applies \(20 min\)/).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("affiche les délais propres du projet venus du serveur (60 min = 3600 s)", async () => {
+    const fixture = viewFixture();
+    fixture.projects[0] = {
+      ...fixture.projects[0],
+      timeoutSec: 3600,
+      stepTimeoutSec: 900,
+      effectiveTimeoutSec: 3600,
+      effectiveStepTimeoutSec: 900,
+    };
+    stubFetch(fixture);
+    renderTab();
+    const timeout = (await screen.findByTestId(
+      "buildfarm-project-timeout-pid-a",
+    )) as HTMLInputElement;
+    await waitFor(() => expect(timeout.value).toBe("60"));
+    expect(
+      (screen.getByTestId("buildfarm-project-step-timeout-pid-a") as HTMLInputElement).value,
+    ).toBe("15");
+  });
+
+  it("saisir des minutes envoie les SECONDES du projet ; un projet vide n'envoie rien (global)", async () => {
+    const mock = stubFetch(viewFixture());
+    renderTab();
+    await screen.findByTestId("buildfarm-project-timeout-pid-a");
+    fireEvent.change(screen.getByTestId("buildfarm-project-timeout-pid-a"), {
+      target: { value: "45" },
+    });
+    fireEvent.change(screen.getByTestId("buildfarm-project-step-timeout-pid-a"), {
+      target: { value: "12" },
+    });
+    fireEvent.click(screen.getByTestId("buildfarm-save"));
+    await waitFor(() => expect(putCalls(mock)).toHaveLength(1));
+    const body = JSON.parse(String(putCalls(mock)[0][1].body));
+    expect(body.projets["pid-a"].timeoutSec).toBe(2700);
+    expect(body.projets["pid-a"].stepTimeoutSec).toBe(720);
+    // Le projet qui n'a rien saisi hérite du global : aucun champ envoyé.
+    expect(body.projets["pid-lie"].timeoutSec).toBeUndefined();
+    expect(body.projets["pid-lie"].stepTimeoutSec).toBeUndefined();
+  });
+
+  it("valeur de projet hors bornes ⇒ message d'erreur, AUCUN envoi", async () => {
+    const mock = stubFetch(viewFixture());
+    renderTab();
+    await screen.findByTestId("buildfarm-project-timeout-pid-a");
+    fireEvent.change(screen.getByTestId("buildfarm-project-timeout-pid-a"), {
+      target: { value: "999" },
+    });
+    fireEvent.click(screen.getByTestId("buildfarm-save"));
+    await waitFor(() => expect(screen.getByText(/Invalid project timeout/i)).toBeTruthy());
+    expect(putCalls(mock)).toHaveLength(0);
+  });
+
+  it("« Réinitialiser ce projet » remet aussi les délais du projet sur le global", async () => {
+    const fixture = viewFixture();
+    fixture.projects[0] = { ...fixture.projects[0], timeoutSec: 3600, stepTimeoutSec: 900 };
+    stubFetch(fixture);
+    renderTab();
+    const timeout = (await screen.findByTestId(
+      "buildfarm-project-timeout-pid-a",
+    )) as HTMLInputElement;
+    await waitFor(() => expect(timeout.value).toBe("60"));
+    fireEvent.click(screen.getByTestId("buildfarm-reset-pid-a"));
+    await waitFor(() => expect(timeout.value).toBe(""));
+    expect(
+      (screen.getByTestId("buildfarm-project-step-timeout-pid-a") as HTMLInputElement).value,
+    ).toBe("");
+  });
+
+  it("exclusions propres au projet ⇒ avertissement « elles remplacent les défauts »", async () => {
+    const fixture = viewFixture();
+    fixture.projects[0] = { ...fixture.projects[0], exclusionsCustom: true };
+    stubFetch(fixture);
+    renderTab();
+    await screen.findByTestId("buildfarm-project-timeout-pid-a");
+    expect(screen.getByText(/REPLACES the default list/i)).toBeTruthy();
   });
 });

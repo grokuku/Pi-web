@@ -149,7 +149,7 @@ export function createBuildfarmTools(projectId: string): ToolDefinition[] {
         text =
           "Autotest not started: no test command was detected in this project " +
           "(package.json test/vitest, tsconfig.json, pytest at the root or in a sub-directory, " +
-          "tests/**/run*.sh harness, Cargo.toml).";
+          "Android/Gradle wrapper, tests/**/run*.sh harness, Cargo.toml).";
       } else {
         text = "Autotest not started: invalid request.";
       }

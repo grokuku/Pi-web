@@ -35,6 +35,13 @@ interface ProjectView {
   commandes: ConfiguredStep[] | null;
   exclusions: string[];
   exclusionsCustom: boolean;
+  /** Délai max PROPRE au projet (secondes) — null ⇒ délai global. */
+  timeoutSec: number | null;
+  /** Limite par étape PROPRE au projet (secondes) — null ⇒ globale. */
+  stepTimeoutSec: number | null;
+  /** Délais EFFECTIFS du projet (project, sinon global, sinon défaut). */
+  effectiveTimeoutSec: number;
+  effectiveStepTimeoutSec: number;
   detection: { steps: Step[]; nodeModulesDirs: string[] } | null;
   effectiveSteps: Step[];
   detectionError: string | null;
@@ -71,9 +78,31 @@ interface ProjectEdit {
   enabled: boolean;
   commandes: { nom: string; commande: string; dossier: string }[];
   exclusionsText: string;
+  /** Délais du projet en MINUTES (texte : vide ⇒ on utilise le global). */
+  timeoutMinText: string;
+  stepTimeoutMinText: string;
+}
+
+/** « 10 » → 10 ; "" → null (délai global) ; texte invalide/non entier → NaN. */
+function minutesFromText(text: string): number | null {
+  const value = String(text ?? "").trim();
+  if (!value) return null;
+  const n = Number(value);
+  return Number.isInteger(n) ? n : NaN;
+}
+
+/** Secondes → texte de champ minutes ("" si absent). */
+function minutesText(sec: number | null): string {
+  return typeof sec === "number" && Number.isFinite(sec) && sec > 0 ? String(toMinutes(sec)) : "";
 }
 
 function parseView(data: any): BuildfarmView {
+  // Délais globaux résolus AVANT les projets : l'aperçu d'un projet qui
+  // n'a pas de délai propre retombe sur le global.
+  const globalTimeoutSec =
+    typeof data?.timeoutSec === "number" && data.timeoutSec > 0 ? data.timeoutSec : 1200;
+  const globalStepTimeoutSec =
+    typeof data?.stepTimeoutSec === "number" && data.stepTimeoutSec > 0 ? data.stepTimeoutSec : 300;
   const projects: ProjectView[] = Array.isArray(data?.projects)
     ? data.projects.map((p: any) => ({
         id: String(p?.id ?? ""),
@@ -90,6 +119,17 @@ function parseView(data: any): BuildfarmView {
           : null,
         exclusions: Array.isArray(p?.exclusions) ? p.exclusions.map(String) : [],
         exclusionsCustom: p?.exclusionsCustom === true,
+        timeoutSec: typeof p?.timeoutSec === "number" && p.timeoutSec > 0 ? p.timeoutSec : null,
+        stepTimeoutSec:
+          typeof p?.stepTimeoutSec === "number" && p.stepTimeoutSec > 0 ? p.stepTimeoutSec : null,
+        effectiveTimeoutSec:
+          typeof p?.effectiveTimeoutSec === "number" && p.effectiveTimeoutSec > 0
+            ? p.effectiveTimeoutSec
+            : globalTimeoutSec,
+        effectiveStepTimeoutSec:
+          typeof p?.effectiveStepTimeoutSec === "number" && p.effectiveStepTimeoutSec > 0
+            ? p.effectiveStepTimeoutSec
+            : globalStepTimeoutSec,
         detection: p?.detection
           ? {
               steps: Array.isArray(p.detection.steps) ? p.detection.steps : [],
@@ -102,10 +142,8 @@ function parseView(data: any): BuildfarmView {
         detectionError: typeof p?.detectionError === "string" ? p.detectionError : null,
       }))
     : [];
-  const timeoutSec =
-    typeof data?.timeoutSec === "number" && data.timeoutSec > 0 ? data.timeoutSec : 1200;
-  const stepTimeoutSec =
-    typeof data?.stepTimeoutSec === "number" && data.stepTimeoutSec > 0 ? data.stepTimeoutSec : 300;
+  const timeoutSec = globalTimeoutSec;
+  const stepTimeoutSec = globalStepTimeoutSec;
   const b = data?.timeoutBounds ?? {};
   const num = (value: any, fallback: number) =>
     typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
@@ -148,6 +186,8 @@ function editFromView(view: BuildfarmView): ProjectEdit[] {
       dossier: c.dossier ?? "",
     })),
     exclusionsText: p.exclusions.join(" "),
+    timeoutMinText: minutesText(p.timeoutSec),
+    stepTimeoutMinText: minutesText(p.stepTimeoutSec),
   }));
 }
 
@@ -261,6 +301,8 @@ function BuildfarmTab() {
     patchProject(id, {
       commandes: [],
       exclusionsText: (view?.defaultExclusions ?? []).join(" "),
+      timeoutMinText: "",
+      stepTimeoutMinText: "",
     });
   };
 
@@ -283,6 +325,18 @@ function BuildfarmTab() {
       setError(t("settings.buildfarm.timeoutInvalid"));
       return;
     }
+    // Délais PAR PROJET : vide ⇒ global ; sinon entier de minutes dans les bornes.
+    for (const edit of edits) {
+      const tMinP = minutesFromText(edit.timeoutMinText);
+      const sMinP = minutesFromText(edit.stepTimeoutMinText);
+      if (
+        (tMinP !== null && (Number.isNaN(tMinP) || tMinP < tMin || tMinP > tMax)) ||
+        (sMinP !== null && (Number.isNaN(sMinP) || sMinP < sMin || sMinP > sMax))
+      ) {
+        setError(t("settings.buildfarm.projectTimeoutInvalid"));
+        return;
+      }
+    }
     setSaving(true);
     setError("");
     try {
@@ -296,10 +350,15 @@ function BuildfarmTab() {
             ...(c.dossier.trim() ? { dossier: c.dossier.trim() } : {}),
           }));
         const exclusions = parseExclusions(edit.exclusionsText);
+        const projectTimeout = minutesFromText(edit.timeoutMinText);
+        const projectStepTimeout = minutesFromText(edit.stepTimeoutMinText);
         projets[edit.id] = {
           enabled: edit.enabled,
           ...(commandes.length > 0 ? { commandes } : {}),
           ...(exclusions.length > 0 ? { exclusions } : {}),
+          // Absent ⇒ le délai global s'applique à ce projet.
+          ...(projectTimeout !== null ? { timeoutSec: projectTimeout * 60 } : {}),
+          ...(projectStepTimeout !== null ? { stepTimeoutSec: projectStepTimeout * 60 } : {}),
         };
       }
       const res = await fetch("/api/settings/buildfarm", {
@@ -643,6 +702,68 @@ function BuildfarmTab() {
                             </div>
                           </div>
 
+                          {/* Délais de CE projet (remplacent les délais globaux) */}
+                          <div
+                            data-testid={`buildfarm-project-timeouts-${edit.id}`}
+                            className="space-y-1.5 pt-2 border-t border-hacker-border/30"
+                          >
+                            <div className="text-[11px] font-bold text-hacker-accent tracking-wider">
+                              {t("settings.buildfarm.projectTimeoutsTitle")}
+                            </div>
+                            <div className="space-y-1 w-full">
+                              <label
+                                className="block text-[11px] text-hacker-text"
+                                htmlFor={`buildfarm-project-timeout-${edit.id}`}
+                              >
+                                {t("settings.buildfarm.projectTimeoutLabel")}
+                              </label>
+                              <input
+                                id={`buildfarm-project-timeout-${edit.id}`}
+                                type="number"
+                                min={Math.ceil((view?.timeoutBounds.timeoutMinSec ?? 60) / 60)}
+                                max={Math.floor((view?.timeoutBounds.timeoutMaxSec ?? 7200) / 60)}
+                                step={1}
+                                data-testid={`buildfarm-project-timeout-${edit.id}`}
+                                value={edit.timeoutMinText}
+                                placeholder={t("settings.buildfarm.projectTimeoutPlaceholder")}
+                                disabled={saving}
+                                onChange={(e) =>
+                                  patchProject(edit.id, { timeoutMinText: e.target.value })
+                                }
+                                className="input-hacker text-xs py-1.5 px-2 w-full"
+                              />
+                            </div>
+                            <div className="space-y-1 w-full">
+                              <label
+                                className="block text-[11px] text-hacker-text"
+                                htmlFor={`buildfarm-project-step-timeout-${edit.id}`}
+                              >
+                                {t("settings.buildfarm.projectStepTimeoutLabel")}
+                              </label>
+                              <input
+                                id={`buildfarm-project-step-timeout-${edit.id}`}
+                                type="number"
+                                min={Math.ceil((view?.timeoutBounds.stepTimeoutMinSec ?? 30) / 60)}
+                                max={Math.floor((view?.timeoutBounds.stepTimeoutMaxSec ?? 3600) / 60)}
+                                step={1}
+                                data-testid={`buildfarm-project-step-timeout-${edit.id}`}
+                                value={edit.stepTimeoutMinText}
+                                placeholder={t("settings.buildfarm.projectTimeoutPlaceholder")}
+                                disabled={saving}
+                                onChange={(e) =>
+                                  patchProject(edit.id, { stepTimeoutMinText: e.target.value })
+                                }
+                                className="input-hacker text-xs py-1.5 px-2 w-full"
+                              />
+                            </div>
+                            <p className="text-[10px] text-hacker-text-dim">
+                              {t(
+                                "settings.buildfarm.projectTimeoutHint",
+                                String(Math.round((view?.timeoutSec ?? 1200) / 60)),
+                              )}
+                            </p>
+                          </div>
+
                           {/* Exclusions du snapshot tar */}
                           <div className="space-y-1 pt-2 border-t border-hacker-border/30">
                             <div className="text-[11px] font-bold text-hacker-accent tracking-wider">
@@ -663,6 +784,11 @@ function BuildfarmTab() {
                                 {(view?.defaultExclusions ?? []).join(" ")}
                               </code>
                             </div>
+                            {project?.exclusionsCustom && (
+                              <p className="text-[10px] text-hacker-warn">
+                                {t("settings.buildfarm.exclusionsCustomWarning")}
+                              </p>
+                            )}
                           </div>
 
                           {/* Aperçu : ce qui sera exécuté au prochain autotest */}

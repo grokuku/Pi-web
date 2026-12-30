@@ -32,8 +32,9 @@
  *    dans le script, défaut 300 s) — étape trop longue ⇒ marquée « délai
  *    dépassé » et les suivantes tournent quand même ; le délai MAX du job
  *    (défaut 1200 s, réglable dans `.data/buildfarm.json` champ `timeoutSec`,
- *    surchargeable par `PIWEB_BUILDFARM_TIMEOUT_MS`) reste le garde-fou :
- *    atteint, le backend tue la commande entière ;
+ *    surchargeable PAR PROJET via `projets.<id>.timeoutSec`, et par
+ *    `PIWEB_BUILDFARM_TIMEOUT_MS`) reste le garde-fou : atteint, le backend
+ *    tue la commande entière ;
  *  - SNAPSHOT : supprimé si VERT, conservé (copié dans `/tmp`) si ROUGE.
  *
  * DÉCLENCHEURS
@@ -101,28 +102,61 @@ export const BUILDFARM_STEP_TIMEOUT_DEFAULT_S = Math.round(BUILDFARM_STEP_TIMEOU
 /**
  * Nombre maximum d'étapes retenues par la détection.
  *
- * 12 (et non 8) depuis que la détection couvre aussi `pytest` dans les
- * SOUS-DOSSIERS et les harnais maison `tests/…/run*.sh` : un projet LIÉ
- * (workspace de symlinks, type « Pi-Web linked ») cumule facilement
- * vitest + tsc par sous-projet + pytest + harnais (9 étapes déjà atteintes
- * avant cet élargissement, la dernière était silencieusement perdue).
+ * 14 (et non 8) depuis que la détection couvre aussi `pytest` dans les
+ * SOUS-DOSSIERS, les harnais maison `tests/…/run*.sh` et Android/Gradle : un
+ * projet LIÉ (workspace de symlinks, type « Pi-Web linked ») cumule facilement
+ * vitest + tsc par sous-projet + pytest + harnais + android (9 étapes déjà
+ * atteintes avant ces élargissements, la dernière était silencieusement
+ * perdue ; 4 sous-projets × (vitest + tsc) + pytest + harnais + android = 12).
  * Le délai max du job (`timeoutSec`) reste le garde-fou de durée.
  */
-export const MAX_STEPS = 12;
+export const MAX_STEPS = 14;
 /** Taille maximale gardée d'un journal d'étape (octets, on garde la FIN). */
 export const STEP_LOG_MAX_BYTES = 256 * 1024;
 /** Taille maximale d'un journal relu et mis dans le rapport (chars). */
 export const STEP_LOG_MAX_CHARS = 20_000;
 /** Extrait d'échec : nombre de lignes maximum. */
 export const FAILURE_EXCERPT_LINES = 8;
-/** Exclusions par défaut du snapshot (chemins/globes relatifs au projet). */
+/**
+ * Exclusions par défaut du snapshot (chemins/globes relatifs au projet).
+ *
+ * `.gradle`, `build` et `local.properties` : sorties/caches d'un projet
+ * Gradle/Android — jamais nécessaires dans la copie jetable, parfois
+ * volumineux (`build/intermediates`), et `local.properties` porte des chemins
+ * ABSOLUS de la machine (celui du projet, pas celui de la copie) : le script
+ * le RÉÉCRIT dans la copie pour les étapes Gradle.
+ * ⚠️ Les `exclusions` d'un PROJET remplacent cette liste (pas de fusion) :
+ * un projet qui définit ses propres exclusions doit les répéter.
+ */
 export const DEFAULT_EXCLUSIONS: readonly string[] = [
   "node_modules",
   ".git",
   "dist",
   ".data",
   "*.tsbuildinfo",
+  ".gradle",
+  "build",
+  "local.properties",
 ];
+/** Emplacement du SDK Android dans l'image (Dockerfile, bloc Java/Android). */
+export const ANDROID_SDK_DIR = "/opt/android-sdk";
+/**
+ * Commande de l'étape Android/Gradle. `chmod +x gradlew` d'abord : le bit
+ * exécutable peut manquer (checkout Windows, archive) et `./gradlew` échouerait
+ * en 126 ; `--console=plain` : pas de séquences ANSI dans le journal d'étape.
+ */
+export const ANDROID_TEST_CMD = "chmod +x gradlew && ./gradlew test --console=plain";
+/**
+ * Un dossier Gradle est-il visé par une étape (wrapper `gradlew` en tête de
+ * commande) ? Sert au script : préparation du wrapper + `local.properties`.
+ */
+const GRADLEW_CMD_RE = /\bgradlew\b/;
+/** Fichiers qui font d'un dossier la racine d'un projet Gradle. */
+const GRADLE_SETTINGS_FILES = ["settings.gradle", "settings.gradle.kts"];
+/** Fichiers de build Gradle d'un module. */
+const GRADLE_BUILD_FILES = ["build.gradle", "build.gradle.kts"];
+/** Plugins Android dans un `build.gradle(.kts)` ⇒ projet Android. */
+const ANDROID_PLUGIN_RE = /\bcom\.android\.(?:application|library)\b/;
 /** Entrées de `node_modules` JAMAIS liées (caches écrits à l'exécution). */
 export const NODE_MODULES_SKIP: readonly string[] = [".vite", ".vite-temp", ".cache"];
 /** Dossiers parcourus par la détection (profondeur, depuis la racine). */
@@ -162,6 +196,13 @@ export interface BuildfarmProjectConfig {
   commandes?: BuildfarmStepConfig[];
   /** Remplace les exclusions par défaut du snapshot. */
   exclusions?: string[];
+  /**
+   * Délai max d'un job POUR CE PROJET (secondes). Absent ⇒ délai global
+   * (`config.timeoutSec`, puis défaut).
+   */
+  timeoutSec?: number;
+  /** Limite d'UNE étape POUR CE PROJET (secondes). Absent ⇒ global. */
+  stepTimeoutSec?: number;
 }
 
 export interface BuildfarmConfig {
@@ -233,6 +274,8 @@ export function normalizeBuildfarmConfig(raw: unknown): BuildfarmConfig {
       const ex = p.exclusions.filter((e): e is string => typeof e === "string" && e.trim() !== "");
       if (ex.length > 0) entry.exclusions = ex;
     }
+    // Délais par projet : mêmes bornes que les globaux, hors bornes ⇒ ignorés.
+    Object.assign(entry, timeoutFields(p));
     projets[id] = entry;
   }
   return { enabled: src.enabled !== false, ...timeoutFields(src), projets };
@@ -286,11 +329,22 @@ export function saveBuildfarmConfig(config: BuildfarmConfig): BuildfarmConfig {
   return clean;
 }
 
-/** Réglage EFFECTIF d'un projet (global ∧ projet) + exclusions retenues. */
+/**
+ * Réglage EFFECTIF d'un projet (global ∧ projet) + exclusions retenues et
+ * délais EFFECTIFS : le délai du PROJET (s'il est défini) prime sur le global,
+ * qui prime sur le défaut. Les variables d'environnement restent prioritaires
+ * (voir `buildfarmTimeoutMs` / `buildfarmStepTimeoutSec`).
+ */
 export function resolveProjectBuildfarmConfig(
   config: BuildfarmConfig,
   projectId: string,
-): { enabled: boolean; exclusions: string[]; commandes: BuildfarmStepConfig[] | null } {
+): {
+  enabled: boolean;
+  exclusions: string[];
+  commandes: BuildfarmStepConfig[] | null;
+  timeoutSec: number;
+  stepTimeoutSec: number;
+} {
   const project = config.projets?.[projectId] ?? {};
   const enabled = config.enabled !== false && project.enabled !== false;
   const exclusions =
@@ -299,7 +353,15 @@ export function resolveProjectBuildfarmConfig(
       : [...DEFAULT_EXCLUSIONS];
   const commandes =
     Array.isArray(project.commandes) && project.commandes.length > 0 ? project.commandes : null;
-  return { enabled, exclusions, commandes };
+  const global = resolveBuildfarmTimeouts(config);
+  const projectTimeout = timeoutFields(project as Record<string, unknown>);
+  return {
+    enabled,
+    exclusions,
+    commandes,
+    timeoutSec: projectTimeout.timeoutSec ?? global.timeoutSec,
+    stepTimeoutSec: projectTimeout.stepTimeoutSec ?? global.stepTimeoutSec,
+  };
 }
 
 // ── Détection des commandes du projet ───────────────────
@@ -371,6 +433,47 @@ function hasPytestSignal(abs: string): boolean {
  */
 function isCoveredByPytestDir(dir: string, pytestDirs: string[]): boolean {
   return pytestDirs.some((p) => p === "." || dir === p || dir.startsWith(`${p}/`));
+}
+
+/** Un `build.gradle(.kts)` du dossier déclare-t-il un plugin Android ? */
+function hasAndroidPluginBuildFile(abs: string): boolean {
+  return GRADLE_BUILD_FILES.some((file) => {
+    const text = readTextFile(path.join(abs, file));
+    return text !== null && ANDROID_PLUGIN_RE.test(text);
+  });
+}
+
+/**
+ * Signal Android d'un dossier candidat :
+ *  1. un wrapper `gradlew` à sa racine (projet Gradle, Android ou non) ;
+ *  2. sinon `settings.gradle(.kts)` + un `build.gradle(.kts)` déclarant
+ *     `com.android.application` ou `com.android.library` — à la racine OU dans
+ *     un sous-dossier IMMÉDIAT (dans beaucoup de projets Android le plugin est
+ *     déclaré par le module `app/`, pas par le `build.gradle` racine).
+ */
+function hasAndroidSignal(abs: string): boolean {
+  if (existsSync(path.join(abs, "gradlew"))) return true;
+  if (!GRADLE_SETTINGS_FILES.some((file) => existsSync(path.join(abs, file)))) return false;
+  if (hasAndroidPluginBuildFile(abs)) return true;
+  let names: string[];
+  try {
+    names = readdirSync(abs).filter((name) => !name.startsWith(".") && !DETECTION_SKIP.has(name));
+  } catch {
+    return false;
+  }
+  return names.some((name) => {
+    const childAbs = path.join(abs, name);
+    return isDirectory(childAbs) && hasAndroidPluginBuildFile(childAbs);
+  });
+}
+
+/**
+ * Le dossier est-il DÉJÀ couvert par une étape Android (lui-même ou un
+ * ancêtre) ? Un projet Gradle se construit depuis sa racine : une étape par
+ * module multiplierait les mêmes tests (et le même `gradlew`).
+ */
+function isCoveredByAndroidDir(dir: string, androidDirs: string[]): boolean {
+  return androidDirs.some((p) => p === "." || dir === p || dir.startsWith(`${p}/`));
 }
 
 /** Scripts harnais (`run*.sh`) d'un dossier — fichiers réguliers, noms triés. */
@@ -446,9 +549,10 @@ function collectCandidateDirs(root: string, maxDepth: number = DETECTION_MAX_DEP
 /**
  * Détecte les commandes de test/typecheck d'un projet (lecture seule, aucune
  * exécution). Couvre : `package.json` (vitest / `npm test`), `tsc --noEmit`,
- * `pytest` (racine ET sous-dossiers), les harnais maison `tests/…/run*.sh`,
- * `cargo test` (racine). Un projet sans rien de tout cela ⇒ `steps` vide
- * (aucun job ne sera lancé — comportement voulu).
+ * `pytest` (racine ET sous-dossiers), Android/Gradle (`gradlew`, ou
+ * `settings.gradle(.kts)` + plugin Android), les harnais maison
+ * `tests/…/run*.sh`, `cargo test` (racine). Un projet sans rien de tout cela ⇒
+ * `steps` vide (aucun job ne sera lancé — comportement voulu).
  */
 export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection {
   const root = path.resolve(projectRoot || ".");
@@ -456,6 +560,8 @@ export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection
   const nodeModulesDirs: string[] = [];
   /** Dossiers portant déjà une étape pytest (anti-doublon par ancêtre). */
   const pytestDirs: string[] = [];
+  /** Racines Gradle/Android retenues (anti-doublon par ancêtre). */
+  const androidDirs: string[] = [];
   /** Harnais maison repérés (chemins relatifs, ordre stable). */
   const harnessCandidates: string[] = [];
   let dropped = 0;
@@ -521,6 +627,13 @@ export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection
       });
     }
 
+    // Android/Gradle : `gradlew` à la racine du dossier, ou `settings.gradle(.kts)`
+    // + un `build.gradle(.kts)` déclarant un plugin Android. Anti-doublon par
+    // ancêtre : une seule étape par projet Gradle (pas une par module).
+    if (!isCoveredByAndroidDir(dir, androidDirs) && hasAndroidSignal(abs)) {
+      androidDirs.push(dir);
+    }
+
     // Harnais maison : un script `run*.sh` dans un dossier `tests` (ex.
     // `tests/front/runall.sh`). Motif étroit (nom exact, dossier `tests`,
     // profondeur de parcours bornée) et nombre d'étapes borné (HARNESS_MAX_STEPS) :
@@ -528,6 +641,17 @@ export function detectBuildfarmCommands(projectRoot: string): BuildfarmDetection
     if (inTestsFolder(dir)) {
       for (const script of listHarnessScripts(abs)) harnessCandidates.push(`${dir}/${script}`);
     }
+  }
+
+  // Android/Gradle : APRÈS les étapes vitest/tsc/pytest (indices plus sûrs),
+  // AVANT les harnais maison (devinettes de nom). Le script du job prépare
+  // ensuite la copie : `chmod +x gradlew` + `local.properties` (sdk.dir).
+  for (const dir of androidDirs) {
+    push({
+      name: dir === "." ? "tests (android)" : `${dirLabel(dir)} tests (android)`,
+      cwd: dir,
+      cmd: ANDROID_TEST_CMD,
+    });
   }
 
   // Harnais : APRÈS les étapes de tests/typage détectées sur des indices sûrs.
@@ -728,6 +852,26 @@ export function buildBuildfarmScript(spec: BuildfarmRunSpec): string {
     lines.push('      ln -s "$e" "$dst/$b" 2>/dev/null || true');
     lines.push("    done");
     lines.push("  fi");
+    lines.push("fi");
+  }
+
+  // 2bis. Gradle/Android : dans la COPIE uniquement (jamais dans le dépôt
+  //    vivant) — `gradlew` reçoit le bit exécutable (il peut manquer : checkout
+  //    Windows, archive) et `local.properties` est RÉÉCRIT avec le SDK de
+  //    l'image (`local.properties` du projet est exclu du snapshot : il porte
+  //    des chemins absolus de la machine hôte).
+  const gradleDirs = Array.from(
+    new Set(
+      spec.steps
+        .filter((step) => GRADLEW_CMD_RE.test(step.cmd || ""))
+        .map((step) => (step.cwd || ".").replace(/^\.\//, "")),
+    ),
+  );
+  for (const dir of gradleDirs) {
+    const gradleDir = dir === "." ? "$SNAP" : `$SNAP/${dir}`;
+    lines.push(`if [ -d "${gradleDir}" ]; then`);
+    lines.push(`  [ -f "${gradleDir}/gradlew" ] && chmod +x "${gradleDir}/gradlew" 2>/dev/null;`);
+    lines.push(`  printf 'sdk.dir=%s\\n' ${shQuote(ANDROID_SDK_DIR)} > "${gradleDir}/local.properties" 2>/dev/null || true;`);
     lines.push("fi");
   }
 
@@ -1288,9 +1432,11 @@ export function enqueueBuildfarmRun(input: BuildfarmEnqueueInput): BuildfarmEnqu
     steps,
     nodeModulesDirs: detection.nodeModulesDirs,
     exclusions: cfg.exclusions,
-    // Délais : réglage global de `.data/buildfarm.json` (défauts appliqués).
-    timeoutSec: config.timeoutSec,
-    stepTimeoutSec: config.stepTimeoutSec,
+    // Délais : celui du PROJET s'il est défini, sinon le global
+    // (`.data/buildfarm.json`) ; la variable d'env reste prioritaire
+    // (buildfarmTimeoutMs / buildfarmStepTimeoutSec).
+    timeoutSec: cfg.timeoutSec,
+    stepTimeoutSec: cfg.stepTimeoutSec,
   });
   return { started: true, pending: false, reason: "ok", steps: steps.length };
 }

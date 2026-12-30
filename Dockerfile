@@ -294,6 +294,75 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m pytest --version
 
+# ─── Java 21 + SDK Android (étape `./gradlew test` du buildfarm) ──────────
+# Pourquoi : pour un projet Android/Gradle, la détection du buildfarm
+# (backend/src/pi/buildfarm.ts) émet `chmod +x gradlew && ./gradlew test
+# --console=plain` — il faut donc un JDK ET un SDK Android DANS l'image.
+#
+# JDK 21 : bookworm (`main`) ne propose QUE openjdk-17, et l'index
+# `bookworm-backports/main` du 2026-12-30 ne contient aucun `openjdk-2x`.
+# On prend donc le tarball Adoptium Temurin 21 (vérifié par SHA256 puis
+# `java -version`) : AUCUN dépôt APT tiers, aucune clé APT — même patron que
+# le bloc Blood ci-dessus.
+#
+# SDK Android : cmdline-tools officiels de Google → `sdkmanager --licenses`
+# (OBLIGATOIRE : sans licences acceptées, AGP refuse de compiler) →
+# platform-tools + plateforme android-36 + build-tools 36.0.0 (versions
+# présentes dans le dépôt Google le 2026-12-30).
+# ⚠️ Dans le bac à sable le système de fichiers est monté en LECTURE SEULE
+# (`/opt` compris) : une plateforme absente de l'image ne peut PAS être
+# téléchargée pendant un autotest ⇒ un projet dont le `compileSdk` n'est pas
+# installé ici échouera (ajouter la plateforme à ce bloc).
+# `--no-install-recommends` : contrat du fichier, maintenu (`unzip` est requis
+# par sdkmanager pour décompresser les paquets du SDK).
+ARG TEMURIN_RELEASE=jdk-21.0.13.1+2
+ARG TEMURIN_FILE=OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz
+ARG TEMURIN_SHA256=bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
+ARG ANDROID_CMDLINE_TOOLS=17093898
+ARG ANDROID_PLATFORM=android-36
+ARG ANDROID_BUILD_TOOLS=36.0.0
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends unzip; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /opt/java; \
+    curl -fsSL -o /tmp/jdk.tar.gz "https://github.com/adoptium/temurin21-binaries/releases/download/${TEMURIN_RELEASE}/${TEMURIN_FILE}"; \
+    echo "${TEMURIN_SHA256}  /tmp/jdk.tar.gz" | sha256sum -c -; \
+    tar -C /opt/java -xzf /tmp/jdk.tar.gz; \
+    rm -f /tmp/jdk.tar.gz; \
+    ln -sfn "/opt/java/${TEMURIN_RELEASE}" /opt/java/openjdk; \
+    /opt/java/openjdk/bin/java -version; \
+    mkdir -p /opt/android-sdk/cmdline-tools; \
+    curl -fsSL -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS}_latest.zip"; \
+    mkdir -p /tmp/cmdline-tools-unpack; \
+    unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-unpack; \
+    rm -f /tmp/cmdline-tools.zip; \
+    mv /tmp/cmdline-tools-unpack/cmdline-tools /opt/android-sdk/cmdline-tools/latest; \
+    rm -rf /tmp/cmdline-tools-unpack; \
+    export JAVA_HOME=/opt/java/openjdk; \
+    export ANDROID_HOME=/opt/android-sdk; \
+    yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk --licenses > /dev/null; \
+    /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk \
+        --install "platform-tools" "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}"; \
+    rm -rf /opt/android-sdk/.tmp /opt/android-sdk/.downloadIntermediates /tmp/.android; \
+    test -x /opt/android-sdk/platform-tools/adb; \
+    test -d "/opt/android-sdk/platforms/${ANDROID_PLATFORM}"; \
+    test -x "/opt/android-sdk/build-tools/${ANDROID_BUILD_TOOLS}/aapt2"; \
+    ls /opt/android-sdk/licenses
+
+ENV JAVA_HOME=/opt/java/openjdk
+ENV ANDROID_HOME=/opt/android-sdk
+ENV ANDROID_SDK_ROOT=/opt/android-sdk
+# Caches Gradle / Android : `/tmp` du bac à sable = dossier PAR PROJET qui
+# PERSISTE (`/tmp` du bwrap = /var/tmp/pi-web-iso/<projectId>) — même raison
+# que BLOOD_DB. Dans `$HOME` (tmpfs vide refait à chaque appel) les
+# dépendances seraient re-téléchargées à CHAQUE autotest.
+ENV GRADLE_USER_HOME=/tmp/.gradle
+ENV ANDROID_USER_HOME=/tmp/.android
+# PATH : java/javac + outils du SDK (sdkmanager, adb), pour le `bash -c` du
+# buildfarm comme pour l'agent.
+ENV PATH=/opt/java/openjdk/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:${PATH}
+
 WORKDIR /app
 
 COPY VERSION ./VERSION

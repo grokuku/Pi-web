@@ -55,6 +55,16 @@ export interface BuildfarmProjectView {
   exclusions: string[];
   /** true si les exclusions viennent du projet (false ⇒ défauts). */
   exclusionsCustom: boolean;
+  /**
+   * Délai max PROPRE au projet (secondes). `null` ⇒ le délai global s'applique.
+   */
+  timeoutSec: number | null;
+  /** Limite par étape PROPRE au projet (secondes). `null` ⇒ le global. */
+  stepTimeoutSec: number | null;
+  /** Délai max EFFECTIF du projet (project, sinon global, sinon défaut). */
+  effectiveTimeoutSec: number;
+  /** Limite par étape EFFECTIVE du projet. */
+  effectiveStepTimeoutSec: number;
   /** Ce que la détection automatique a trouvé (null si elle a échoué). */
   detection: BuildfarmDetection | null;
   /** Étapes qui seront RÉELLEMENT exécutées au prochain job. */
@@ -140,6 +150,12 @@ export function serializeBuildfarmSettings(
       commandes: resolved.commandes ? resolved.commandes.map((c) => ({ ...c })) : null,
       exclusions: [...resolved.exclusions],
       exclusionsCustom: Array.isArray(projectCfg.exclusions) && projectCfg.exclusions.length > 0,
+      // Réglage PROPRE au projet (null ⇒ héritage du global) + valeur effective.
+      timeoutSec: typeof projectCfg.timeoutSec === "number" ? projectCfg.timeoutSec : null,
+      stepTimeoutSec:
+        typeof projectCfg.stepTimeoutSec === "number" ? projectCfg.stepTimeoutSec : null,
+      effectiveTimeoutSec: resolved.timeoutSec,
+      effectiveStepTimeoutSec: resolved.stepTimeoutSec,
       detection,
       effectiveSteps,
       detectionError,
@@ -415,6 +431,52 @@ export function validateBuildfarmSettingsPayload(
         exclusions.push(cleaned);
       }
       if (exclusions.length > 0) entry.exclusions = exclusions;
+    }
+
+    // Délais par projet : mêmes bornes que les globaux, mais le refus est
+    // DISTINGUÉ (détails `projectId` + `field`) et les codes d'erreur restent
+    // ceux des délais (SETTINGS_BUILDFARM_TIMEOUT_INVALID / _STEP_TIMEOUT_INVALID).
+    if (value.timeoutSec !== undefined && value.timeoutSec !== null) {
+      if (
+        typeof value.timeoutSec !== "number" ||
+        !Number.isInteger(value.timeoutSec) ||
+        value.timeoutSec < BUILDFARM_TIMEOUT_MIN_S ||
+        value.timeoutSec > BUILDFARM_TIMEOUT_MAX_S
+      ) {
+        return {
+          ok: false,
+          error: "invalid buildfarm timeout",
+          code: "SETTINGS_BUILDFARM_TIMEOUT_INVALID",
+          details: {
+            projectId,
+            field: `projets.${projectId}.timeoutSec`,
+            min: BUILDFARM_TIMEOUT_MIN_S,
+            max: BUILDFARM_TIMEOUT_MAX_S,
+          },
+        };
+      }
+      entry.timeoutSec = value.timeoutSec;
+    }
+    if (value.stepTimeoutSec !== undefined && value.stepTimeoutSec !== null) {
+      if (
+        typeof value.stepTimeoutSec !== "number" ||
+        !Number.isInteger(value.stepTimeoutSec) ||
+        value.stepTimeoutSec < BUILDFARM_STEP_TIMEOUT_MIN_S ||
+        value.stepTimeoutSec > BUILDFARM_STEP_TIMEOUT_MAX_S
+      ) {
+        return {
+          ok: false,
+          error: "invalid buildfarm step timeout",
+          code: "SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID",
+          details: {
+            projectId,
+            field: `projets.${projectId}.stepTimeoutSec`,
+            min: BUILDFARM_STEP_TIMEOUT_MIN_S,
+            max: BUILDFARM_STEP_TIMEOUT_MAX_S,
+          },
+        };
+      }
+      entry.stepTimeoutSec = value.stepTimeoutSec;
     }
 
     projets[projectId] = entry;

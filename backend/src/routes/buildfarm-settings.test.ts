@@ -122,10 +122,20 @@ describe("serializeBuildfarmSettings — ce que l'interface affiche", () => {
   it("sans fichier : global actif, détection proposée, exclusions par défaut", () => {
     const view = serializeBuildfarmSettings(loadBuildfarmConfig(), registry.projects, detectBuildfarmCommands);
     expect(view.enabled).toBe(true);
-    // 12 depuis l'élargissement de la détection (pytest en sous-dossier + harnais
-    // `tests/…/run*.sh`) : un projet LIÉ cumule vite plus de 8 étapes.
-    expect(view.maxSteps).toBe(12);
-    expect(view.defaultExclusions).toEqual(["node_modules", ".git", "dist", ".data", "*.tsbuildinfo"]);
+    // 14 depuis l'élargissement de la détection (pytest en sous-dossier,
+    // harnais `tests/…/run*.sh`, Android/Gradle) : un projet LIÉ cumule vite
+    // plus de 8 étapes.
+    expect(view.maxSteps).toBe(14);
+    expect(view.defaultExclusions).toEqual([
+      "node_modules",
+      ".git",
+      "dist",
+      ".data",
+      "*.tsbuildinfo",
+      ".gradle",
+      "build",
+      "local.properties",
+    ]);
     const rich = view.projects.find((p) => p.id === "pid-rich")!;
     expect(rich.enabled).toBe(true);
     expect(rich.commandes).toBeNull();
@@ -204,6 +214,29 @@ describe("serializeBuildfarmSettings — ce que l'interface affiche", () => {
     );
     expect(custom.timeoutSec).toBe(3600);
     expect(custom.stepTimeoutSec).toBe(600);
+  });
+
+  it("délais par projet : null quand le projet hérite, valeur + délai EFFECTIF sinon", () => {
+    const view = serializeBuildfarmSettings(
+      {
+        enabled: true,
+        timeoutSec: 900,
+        stepTimeoutSec: 120,
+        projets: { "pid-rich": { timeoutSec: 3600 } },
+      },
+      registry.projects,
+      detectBuildfarmCommands,
+    );
+    const rich = view.projects.find((p) => p.id === "pid-rich")!;
+    expect(rich.timeoutSec).toBe(3600);
+    expect(rich.stepTimeoutSec).toBeNull();
+    expect(rich.effectiveTimeoutSec).toBe(3600);
+    expect(rich.effectiveStepTimeoutSec).toBe(120);
+    const vide = view.projects.find((p) => p.id === "pid-vide")!;
+    expect(vide.timeoutSec).toBeNull();
+    expect(vide.stepTimeoutSec).toBeNull();
+    expect(vide.effectiveTimeoutSec).toBe(900);
+    expect(vide.effectiveStepTimeoutSec).toBe(120);
   });
 });
 
@@ -358,6 +391,54 @@ describe("validateBuildfarmSettingsPayload", () => {
       if (!parsed.ok) expect(parsed.code).toBe("SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID");
     }
   });
+
+  it("délais PAR PROJET : acceptés dans les mêmes bornes, refus DISTINGUÉ (code + projectId)", () => {
+    const ok = validateBuildfarmSettingsPayload(
+      {
+        enabled: true,
+        projets: { "pid-rich": { timeoutSec: 2400, stepTimeoutSec: 600 } },
+      },
+      known,
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.config.projets["pid-rich"]).toMatchObject({ timeoutSec: 2400, stepTimeoutSec: 600 });
+      // Les globaux ne sont PAS touchés par un délai de projet.
+      expect(ok.config.timeoutSec).toBeUndefined();
+    }
+    // Hors bornes ⇒ code + détails pointant le PROJET (et pas le global)
+    const bad = validateBuildfarmSettingsPayload(
+      { enabled: true, projets: { "pid-rich": { timeoutSec: 10 } } },
+      known,
+    );
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.code).toBe("SETTINGS_BUILDFARM_TIMEOUT_INVALID");
+      expect(bad.details).toEqual({
+        projectId: "pid-rich",
+        field: "projets.pid-rich.timeoutSec",
+        min: 60,
+        max: 7200,
+      });
+    }
+    const badStep = validateBuildfarmSettingsPayload(
+      { enabled: true, projets: { "pid-vide": { stepTimeoutSec: 5 } } },
+      known,
+    );
+    expect(badStep.ok).toBe(false);
+    if (!badStep.ok) {
+      expect(badStep.code).toBe("SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID");
+      expect(badStep.details).toMatchObject({ projectId: "pid-vide" });
+    }
+    // Mauvais type ⇒ refus aussi
+    for (const value of ["600", 60.5, true]) {
+      const parsed = validateBuildfarmSettingsPayload(
+        { enabled: true, projets: { "pid-rich": { timeoutSec: value as any } } },
+        known,
+      );
+      expect(parsed.ok, JSON.stringify(value)).toBe(false);
+    }
+  });
 });
 
 // ── 3. Routes ────────────────────────────────────────────
@@ -440,7 +521,16 @@ describe("PUT /api/settings/buildfarm", () => {
     // Un projet non configuré garde la détection + les exclusions par défaut.
     const autre = resolveProjectBuildfarmConfig(loadBuildfarmConfig(), "pid-rich");
     expect(autre.commandes).toBeNull();
-    expect(autre.exclusions).toEqual(["node_modules", ".git", "dist", ".data", "*.tsbuildinfo"]);
+    expect(autre.exclusions).toEqual([
+      "node_modules",
+      ".git",
+      "dist",
+      ".data",
+      "*.tsbuildinfo",
+      ".gradle",
+      "build",
+      "local.properties",
+    ]);
   });
 
   it("désactiver un seul projet : les autres restent actifs", async () => {
@@ -476,6 +566,67 @@ describe("PUT /api/settings/buildfarm", () => {
       timeoutSec: 900,
       stepTimeoutSec: 120,
     });
+  });
+
+  it("délais par projet : null quand le projet hérite, valeur + délai EFFECTIF sinon", () => {
+    const view = serializeBuildfarmSettings(
+      {
+        enabled: true,
+        timeoutSec: 900,
+        stepTimeoutSec: 120,
+        projets: { "pid-rich": { timeoutSec: 3600 } },
+      },
+      registry.projects,
+      detectBuildfarmCommands,
+    );
+    const rich = view.projects.find((p) => p.id === "pid-rich")!;
+    expect(rich.timeoutSec).toBe(3600);
+    expect(rich.stepTimeoutSec).toBeNull();
+    expect(rich.effectiveTimeoutSec).toBe(3600);
+    expect(rich.effectiveStepTimeoutSec).toBe(120);
+    const vide = view.projects.find((p) => p.id === "pid-vide")!;
+    expect(vide.timeoutSec).toBeNull();
+    expect(vide.stepTimeoutSec).toBeNull();
+    expect(vide.effectiveTimeoutSec).toBe(900);
+    expect(vide.effectiveStepTimeoutSec).toBe(120);
+  });
+
+  it("délais par projet : round-trip PUT → fichier → GET → module (priorité sur le global)", async () => {
+    const put = await call("PUT", "/buildfarm", {
+      enabled: true,
+      timeoutSec: 900,
+      stepTimeoutSec: 120,
+      projets: { "pid-rich": { timeoutSec: 2400, stepTimeoutSec: 600 } },
+    });
+    expect(put.status).toBe(200);
+    const rich = put.body.projects.find((p: any) => p.id === "pid-rich");
+    expect(rich.timeoutSec).toBe(2400);
+    expect(rich.stepTimeoutSec).toBe(600);
+    expect(rich.effectiveTimeoutSec).toBe(2400);
+    const onDisk = JSON.parse(readFileSync(CONFIG_FILE, "utf-8"));
+    expect(onDisk.projets["pid-rich"]).toMatchObject({ timeoutSec: 2400, stepTimeoutSec: 600 });
+    const get = await call("GET", "/buildfarm");
+    const richGet = get.body.projects.find((p: any) => p.id === "pid-rich");
+    expect(richGet.timeoutSec).toBe(2400);
+    // Le module relit le délai du PROJET (pas le global) pour le job.
+    const resolved = resolveProjectBuildfarmConfig(loadBuildfarmConfig(), "pid-rich");
+    expect(resolved.timeoutSec).toBe(2400);
+    expect(resolved.stepTimeoutSec).toBe(600);
+    // Un autre projet garde le global.
+    const autre = resolveProjectBuildfarmConfig(loadBuildfarmConfig(), "pid-vide");
+    expect(autre.timeoutSec).toBe(900);
+    expect(autre.stepTimeoutSec).toBe(120);
+  });
+
+  it("délai de projet hors bornes ⇒ 400 + code anglais + projectId, RIEN n'est écrit", async () => {
+    const res = await call("PUT", "/buildfarm", {
+      enabled: true,
+      projets: { "pid-rich": { timeoutSec: 5 } },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("SETTINGS_BUILDFARM_TIMEOUT_INVALID");
+    expect(res.body.details).toMatchObject({ projectId: "pid-rich" });
+    expect(existsSync(CONFIG_FILE)).toBe(false);
   });
 
   it("délai hors bornes ⇒ 400 + code anglais, RIEN n'est écrit", async () => {

@@ -13,7 +13,7 @@
  *  - la LIVRAISON : customType `buildfarm_result`, tour déclenché sur ROUGE seulement ;
  *  - une exécution RÉELLE (sans bwrap : réglage d'isolation désactivé).
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,6 +28,8 @@ const { ISOLATION_CONFIG_FILE } = vi.hoisted(() => {
 });
 
 import {
+  ANDROID_SDK_DIR,
+  ANDROID_TEST_CMD,
   BUILDFARM_CONFIG_ENV,
   BUILDFARM_STEP_TIMEOUT_ENV,
   BUILDFARM_TIMEOUT_DEFAULT_S,
@@ -238,6 +240,90 @@ describe("réglage buildfarm (.data/buildfarm.json)", () => {
   });
 });
 
+// ── Délais par projet ──────────────────────────────────
+
+describe("délais par projet (projets.<id>.timeoutSec / stepTimeoutSec)", () => {
+  it("normalisation : délais du projet conservés, hors bornes ignorés", () => {
+    const cfg = normalizeBuildfarmConfig({
+      enabled: true,
+      timeoutSec: 600,
+      projets: {
+        p1: { timeoutSec: 3600, stepTimeoutSec: 900 },
+        p2: { timeoutSec: 5, stepTimeoutSec: 99999 },
+        p3: { timeoutSec: 120.5 },
+      },
+    });
+    expect(cfg.projets.p1).toMatchObject({ timeoutSec: 3600, stepTimeoutSec: 900 });
+    expect(cfg.projets.p2.timeoutSec).toBeUndefined();
+    expect(cfg.projets.p2.stepTimeoutSec).toBeUndefined();
+    expect(cfg.projets.p3.timeoutSec).toBeUndefined();
+  });
+
+  it("resolveProjectBuildfarmConfig : le délai du PROJET prime, sinon le global, sinon le défaut", () => {
+    const cfg = normalizeBuildfarmConfig({
+      enabled: true,
+      timeoutSec: 900,
+      stepTimeoutSec: 120,
+      projets: { p1: { timeoutSec: 3600 }, p2: {} },
+    });
+    expect(resolveProjectBuildfarmConfig(cfg, "p1")).toMatchObject({
+      timeoutSec: 3600,
+      stepTimeoutSec: 120,
+    });
+    expect(resolveProjectBuildfarmConfig(cfg, "p2")).toMatchObject({
+      timeoutSec: 900,
+      stepTimeoutSec: 120,
+    });
+    // Projet inconnu ou réglage vide ⇒ défauts du module.
+    expect(resolveProjectBuildfarmConfig(cfg, "inconnu")).toMatchObject({ timeoutSec: 900 });
+    const vide = normalizeBuildfarmConfig({ enabled: true });
+    expect(resolveProjectBuildfarmConfig(vide, "p")).toMatchObject({
+      timeoutSec: BUILDFARM_TIMEOUT_DEFAULT_S,
+      stepTimeoutSec: 300,
+    });
+  });
+
+  it("enqueue : le job reçoit le délai du PROJET, pas le global", () => {
+    saveBuildfarmConfig(
+      normalizeBuildfarmConfig({
+        enabled: true,
+        timeoutSec: 900,
+        stepTimeoutSec: 120,
+        projets: {
+          "pid-t": {
+            timeoutSec: 2400,
+            stepTimeoutSec: 600,
+            commandes: [{ nom: "jouet", commande: "echo ok" }],
+          },
+        },
+      }),
+    );
+    const { started } = controlledRunner();
+    expect(enqueueBuildfarmRun({ projectId: "pid-t", cwd: makeTmpDir(), reason: "tool" }).started).toBe(
+      true,
+    );
+    expect(started[0].plan.timeoutSec).toBe(2400);
+    expect(started[0].plan.stepTimeoutSec).toBe(600);
+    started[0].finish(report({ projectId: "pid-t" }));
+  });
+
+  it("enqueue : sans délai de projet, le global (puis le défaut) s'applique", () => {
+    saveBuildfarmConfig(
+      normalizeBuildfarmConfig({
+        enabled: true,
+        timeoutSec: 900,
+        stepTimeoutSec: 120,
+        projets: { "pid-g": { commandes: [{ nom: "jouet", commande: "echo ok" }] } },
+      }),
+    );
+    const { started } = controlledRunner();
+    enqueueBuildfarmRun({ projectId: "pid-g", cwd: makeTmpDir(), reason: "tool" });
+    expect(started[0].plan.timeoutSec).toBe(900);
+    expect(started[0].plan.stepTimeoutSec).toBe(120);
+    started[0].finish(report({ projectId: "pid-g" }));
+  });
+});
+
 // ── Détection ───────────────────────────────────────────
 
 describe("détection des commandes du projet", () => {
@@ -395,10 +481,10 @@ describe("détection des commandes du projet", () => {
     ]);
   });
 
-  it("le plafond MAX_STEPS laisse la place aux étapes élargies (12, pas 8)", () => {
-    expect(MAX_STEPS).toBe(12);
+  it("le plafond MAX_STEPS laisse la place aux étapes élargies (14, pas 8)", () => {
+    expect(MAX_STEPS).toBe(14);
     const root = makeTmpDir();
-    // 4 sous-projets × (vitest + tsc) + 2 harnais + pytest racine = 11 étapes.
+    // 4 sous-projets × (vitest + tsc) + 2 harnais + pytest racine + android = 12 étapes.
     for (let i = 0; i < 4; i++) {
       const sub = path.join(root, `s${i}`);
       mkdirSync(sub, { recursive: true });
@@ -409,11 +495,106 @@ describe("détection des commandes du projet", () => {
       writeFileSync(path.join(sub, "tsconfig.json"), "{}\n");
     }
     writeFileSync(path.join(root, "pytest.ini"), "[pytest]\n");
+    writeFileSync(path.join(root, "gradlew"), "#!/bin/sh\n");
     mkdirSync(path.join(root, "tests"), { recursive: true });
     writeFileSync(path.join(root, "tests", "runall.sh"), "echo ok\n");
     const steps = detectBuildfarmCommands(root).steps;
     expect(steps.length).toBeLessThanOrEqual(MAX_STEPS);
     expect(steps.map((s) => s.name)).toContain("tests (pytest)");
+    expect(steps.map((s) => s.name)).toContain("tests (android)");
+  });
+});
+
+// ── Détection Android / Gradle ──────────────────
+
+describe("détection Android / Gradle", () => {
+  it("un `gradlew` à la racine ⇒ étape android (wrapper rendu exécutable + --console=plain)", () => {
+    const root = makeTmpDir();
+    writeFileSync(path.join(root, "gradlew"), "#!/bin/sh\n");
+    const steps = detectBuildfarmCommands(root).steps;
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ name: "tests (android)", cwd: "." });
+    expect(steps[0].cmd).toBe("chmod +x gradlew && ./gradlew test --console=plain");
+    expect(steps[0].cmd).toBe(ANDROID_TEST_CMD);
+  });
+
+  it("`settings.gradle(.kts)` + plugin Android (racine ou module) ⇒ étape android", () => {
+    // Plugin déclaré par le build.gradle RACINE (version catalog classique).
+    const root = makeTmpDir();
+    writeFileSync(path.join(root, "settings.gradle.kts"), 'include(":app")\n');
+    writeFileSync(
+      path.join(root, "build.gradle.kts"),
+      'plugins { id("com.android.application") version "8.7.0" apply false }\n',
+    );
+    expect(detectBuildfarmCommands(root).steps.map((s) => s.name)).toEqual(["tests (android)"]);
+
+    // Plugin déclaré par le MODULE (`app/build.gradle`), build racine muet.
+    const root2 = makeTmpDir();
+    mkdirSync(path.join(root2, "app"), { recursive: true });
+    writeFileSync(path.join(root2, "settings.gradle"), "include ':app'\n");
+    writeFileSync(path.join(root2, "build.gradle"), "// racine sans plugin\n");
+    writeFileSync(
+      path.join(root2, "app", "build.gradle"),
+      "apply plugin: 'com.android.application'\n",
+    );
+    const steps2 = detectBuildfarmCommands(root2).steps;
+    expect(steps2.map((s) => s.name)).toEqual(["tests (android)"]);
+    expect(steps2[0].cwd).toBe(".");
+
+    // Variante bibliothèque.
+    const root3 = makeTmpDir();
+    writeFileSync(path.join(root3, "settings.gradle"), "include ':lib'\n");
+    writeFileSync(
+      path.join(root3, "build.gradle"),
+      "plugins { id 'com.android.library' }\n",
+    );
+    expect(detectBuildfarmCommands(root3).steps.map((s) => s.name)).toEqual(["tests (android)"]);
+  });
+
+  it("anti-doublon par ancêtre : UNE étape pour le projet Gradle, pas une par module", () => {
+    const root = makeTmpDir();
+    writeFileSync(path.join(root, "gradlew"), "#!/bin/sh\n");
+    writeFileSync(path.join(root, "settings.gradle"), "include ':app', ':core', ':feature'\n");
+    for (const mod of ["app", "core", "feature"]) {
+      const abs = path.join(root, mod);
+      mkdirSync(abs, { recursive: true });
+      writeFileSync(path.join(abs, "build.gradle"), "apply plugin: 'com.android.application'\n");
+      // Un module qui porte aussi son propre wrapper ne crée PAS d'étape en plus.
+      writeFileSync(path.join(abs, "gradlew"), "#!/bin/sh\n");
+      writeFileSync(path.join(abs, "settings.gradle"), "include ':sub'\n");
+    }
+    const steps = detectBuildfarmCommands(root).steps;
+    const android = steps.filter((s) => /android/.test(s.name));
+    expect(android).toHaveLength(1);
+    expect(android[0]).toMatchObject({ name: "tests (android)", cwd: "." });
+  });
+
+  it("cas NON Android : settings.gradle + build.gradle sans plugin Android ⇒ aucune étape", () => {
+    const root = makeTmpDir();
+    writeFileSync(path.join(root, "settings.gradle"), "include ':lib'\n");
+    writeFileSync(path.join(root, "build.gradle"), "plugins { id 'java' }\n");
+    mkdirSync(path.join(root, "lib"), { recursive: true });
+    writeFileSync(path.join(root, "lib", "build.gradle"), "plugins { id 'java-library' }\n");
+    const steps = detectBuildfarmCommands(root).steps;
+    expect(steps.filter((s) => /android/.test(s.name))).toHaveLength(0);
+    // Et aucun `gradlew` ⇒ vraiment rien.
+    expect(steps).toHaveLength(0);
+  });
+
+  it("position : l'étape android vient APRÈS vitest/tsc/pytest et AVANT les harnais maison", () => {
+    const root = makeTmpDir();
+    writeFileSync(path.join(root, "gradlew"), "#!/bin/sh\n");
+    writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "a", dependencies: { vitest: "^1.0.0" } }),
+    );
+    mkdirSync(path.join(root, "tests"), { recursive: true });
+    writeFileSync(path.join(root, "tests", "runall.sh"), "echo ok\n");
+    expect(detectBuildfarmCommands(root).steps.map((s) => s.name)).toEqual([
+      "racine tests (vitest)",
+      "tests (android)",
+      "harnais tests/runall.sh",
+    ]);
   });
 });
 
@@ -450,6 +631,42 @@ describe("script du snapshot (fonction pure)", () => {
     for (const ex of ["node_modules", ".git", "dist", ".data", "*.tsbuildinfo"]) {
       expect(script).toContain(`--exclude='${ex}'`);
     }
+  });
+
+  it("exclusions tar : .gradle, build et local.properties sont exclus par défaut", () => {
+    for (const ex of [".gradle", "build", "local.properties"]) {
+      expect(DEFAULT_EXCLUSIONS).toContain(ex);
+      expect(script).toContain(`--exclude='${ex}'`);
+    }
+  });
+
+  it("aucun dossier Gradle détecté ⇒ ni chmod gradlew ni local.properties réécrit", () => {
+    expect(script).not.toContain('> "$SNAP/local.properties"');
+    expect(script).not.toContain('chmod +x "$SNAP/gradlew"');
+  });
+
+  it("étape Gradle : `chmod +x gradlew` + `local.properties` (sdk.dir) DANS LA COPIE seulement", () => {
+    const gradle = buildBuildfarmScript({
+      ...spec,
+      steps: [
+        { name: "tests (android)", cwd: ".", cmd: ANDROID_TEST_CMD },
+        { name: "app tests (android)", cwd: "app", cmd: ANDROID_TEST_CMD },
+      ],
+    });
+    expect(gradle).toContain('[ -f "$SNAP/gradlew" ] && chmod +x "$SNAP/gradlew"');
+    expect(gradle).toContain(
+      `printf 'sdk.dir=%s\\n' '${ANDROID_SDK_DIR}' > "$SNAP/local.properties"`,
+    );
+    expect(gradle).toContain('[ -f "$SNAP/app/gradlew" ] && chmod +x "$SNAP/app/gradlew"');
+    expect(gradle).toContain(`> "$SNAP/app/local.properties"`);
+    // Jamais dans le dépôt vivant : toutes les écritures passent par $SNAP.
+    const chmods = gradle.split("\n").filter((l) => l.includes("&& chmod +x"));
+    expect(chmods).toHaveLength(2);
+    const writes = gradle.split("\n").filter((l) => l.includes('> "$SNAP') && l.includes("local.properties"));
+    expect(writes).toHaveLength(2);
+    for (const line of [...chmods, ...writes]) expect(line).toContain('"$SNAP');
+    // La préparation Gradle passe AVANT les étapes.
+    expect(gradle.indexOf('$SNAP/local.properties')).toBeLessThan(gradle.indexOf("runstep bash -c"));
   });
 
   it("crée .data dans le snapshot", () => {
@@ -1141,5 +1358,31 @@ describe("exécution réelle du runner (sans bwrap)", () => {
     expect(text).toContain("⬜ étape 3 — non exécutée");
     expect(text).toContain("dernière étape commencée : « étape 2 (bloquante) »");
     expect(text).toContain("dernière étape terminée : « étape 1 »");
+  });
+
+  it("étape Gradle réelle : `gradlew` sans bit exécutable ⇒ chmod +x, `local.properties` = SDK de l'image ; le dépôt vivant reste INTACT", async () => {
+    const root = makeTmpDir();
+    writeFileSync(
+      path.join(root, "gradlew"),
+      '#!/bin/sh\necho "gradlew-appele:$*"\ncat local.properties\n',
+      { mode: 0o644 },
+    );
+    writeFileSync(path.join(root, "local.properties"), "sdk.dir=/chemin-de-la-machine-hote\n");
+    // Étape réelle via la commande de détection (wrapper rendu exécutable).
+    const rep = await runBuildfarmInSandbox(
+      planFor(root, ANDROID_TEST_CMD, "tests (android)"),
+      11,
+      new AbortController().signal,
+    );
+    expect(rep.verdict).toBe("VERT");
+    expect(rep.steps[0].log).toContain("gradlew-appele:test --console=plain");
+    expect(rep.steps[0].log).toContain("sdk.dir=/opt/android-sdk");
+    expect(rep.steps[0].log).not.toContain("chemin-de-la-machine-hote");
+    // ⚠️ Le dépôt VIVANT n'est pas touché : gradlew toujours non exécutable,
+    // local.properties toujours celui de la machine.
+    expect(statSync(path.join(root, "gradlew")).mode & 0o111).toBe(0);
+    expect(readFileSync(path.join(root, "local.properties"), "utf-8")).toContain(
+      "chemin-de-la-machine-hote",
+    );
   });
 });

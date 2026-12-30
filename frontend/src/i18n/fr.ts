@@ -864,7 +864,9 @@ export const fr = {
       maxStepsHint: (n: string) => `Maximum ${n} commandes par autotest.`,
       exclusionsTitle: "EXCLUSIONS DU SNAPSHOT (TAR)",
       exclusionsHint: "Séparées par des espaces ou des virgules. Par défaut :",
-      exclusionsPlaceholder: "node_modules .git dist .data *.tsbuildinfo",
+      exclusionsCustomWarning:
+        "Ce projet a sa propre liste d'exclusions : elle REMPLACE la liste par défaut (pas de fusion) — pensez à y remettre .gradle build local.properties si le projet est Gradle/Android.",
+      exclusionsPlaceholder: "node_modules .git dist .data *.tsbuildinfo .gradle build local.properties",
       previewTitle: "APERÇU — ÉTAPES DU PROCHAIN AUTOTEST",
       previewEmpty: "Aucune étape : le buildfarm ne lancera rien pour ce projet.",
       timeoutsTitle: "DÉLAIS",
@@ -878,6 +880,14 @@ export const fr = {
       timeoutInvalid: "Délai invalide : indiquez un nombre entier de minutes dans les bornes indiquées.",
       timeoutEnvOverride:
         "Le serveur impose le délai max par la variable PIWEB_BUILDFARM_TIMEOUT_MS : la valeur enregistrée ici est conservée, mais c'est la variable qui s'applique.",
+      projectTimeoutsTitle: "DÉLAIS DE CE PROJET (remplacent les délais globaux)",
+      projectTimeoutLabel: "Délai max d'un autotest (minutes)",
+      projectStepTimeoutLabel: "Délai max par étape (minutes)",
+      projectTimeoutPlaceholder: "global",
+      projectTimeoutHint: (globalMin: string) =>
+        `Champ vide ⇒ le délai global s'applique (${globalMin} min). Sinon, la valeur de ce projet remplace le global.`,
+      projectTimeoutInvalid:
+        "Délai du projet invalide : laissez le champ vide (délai global) ou indiquez un nombre entier de minutes dans les bornes.",
       save: "Enregistrer",
       saving: "Enregistrement…",
       saved: "Enregistré",

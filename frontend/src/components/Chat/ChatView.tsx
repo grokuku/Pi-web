@@ -225,6 +225,25 @@ const RESYNC_MASSIVE_MIN = 100;           // seuil « massif en soi » : > 100 m
 const RESYNC_MASSIVE_DELTA = 50;          // seuil « rattrapage » : > 50 de plus que l'affiché actuel
 const RESYNC_TOAST_DURATION_MS = 4500;
 
+// ── ② ÉTANCHÉITÉ inter-projets : état VIVANT du fil d'un projet ──────────
+// `messages` / `messagesRef` est un SLOT UNIQUE : le tableau qu'il porte
+// appartient à un seul projet (`owner`). L'état vivant ne peut donc servir de
+// base pour un `pid` que s'il est le projet AFFICHÉ **et** que son
+// propriétaire est bien ce `pid` ; sinon la seule source sûre est le store du
+// projet visé (`chatHistory.getMessagesFor(pid)`).
+// Sans cette vérification, un `pi_history(B)` — ou un `pi_event(B)` — reçu
+// pendant la bascule de projet partait du tableau de A et y ré-attachait la
+// bulle en vol et le `_streaming` de A, puis les écrivait dans B.
+export function liveThreadFor(
+  pid: string,
+  currentProjectId: string,
+  liveMessages: DisplayMessage[],
+  liveOwner: string | null,
+  storedMessages: DisplayMessage[],
+): DisplayMessage[] {
+  return pid === currentProjectId && liveOwner === pid ? liveMessages : storedMessages;
+}
+
 export function ChatView({ send, on, activeProject, isStreaming, streamingStalled, session, projectId, activeMode, connected, pendingMessages, onQuit, activity = null }: Props) {
   const { t } = useTranslation();
   // `t` est recréé à chaque rendu du fournisseur d'i18n : la visionneuse le lit
@@ -265,6 +284,18 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   const messagesWrapperRef = useRef<HTMLDivElement | null>(null);
   const currentAssistantIdRef = useRef<string | null>(null);
   const messagesRef = useRef<DisplayMessage[]>([]);
+  // ── ② ÉTANCHÉITÉ INTER-PROJETS : PROPRIÉTAIRE du contenu du fil affiché ──
+  // `messages` / `messagesRef` est un SLOT UNIQUE : le tableau qu'il porte
+  // appartient à UN seul projet. Cette ref dit LEQUEL, et elle est posée EN
+  // MÊME TEMPS que le contenu (bascule de projet, pi_history, restauration du
+  // cache). Les handlers qui ont besoin de l'état VIVANT d'un projet ne lisent
+  // donc `messagesRef.current` que si `messagesOwnerRef.current === pid` ;
+  // sinon ils repartent du store du bon projet (`chatHistory.getMessagesFor`).
+  // Sans elle : un `pi_history(B)` reçu entre le commit qui affiche B et
+  // l'échange du fil lisait le tableau de A comme « état vivant de B » et y
+  // ré-attachait la bulle en vol + le `_streaming` de A → poison durable
+  // (setMessages + saveMessagesFor + cache de B).
+  const messagesOwnerRef = useRef<string | null>(projectId);
   // BUG-21 fix: flag pour ignorer le pi_history qui arrive après un /new ou /clear
   const justClearedRef = useRef(false);
   // Horodate du /clear ou /new : le pi_history n'est avalé que s'il arrive
@@ -384,13 +415,34 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   const currentProjectIdRef = useRef(projectId);
   currentProjectIdRef.current = projectId;
 
+  // ── ① Miroir SYNCHRONE du fil dans `messagesRef` ──
+  // Posé dans la phase de COMMIT (useLayoutEffect) : aucune tâche — donc
+  // aucune frame WebSocket — ne peut s'exécuter entre le render et cette
+  // écriture. Déclaré AVANT l'effet de bascule pour s'exécuter avant lui sur un
+  // changement de projet : à cet instant `messages` porte encore le fil du
+  // projet QUITTÉ, ce que la bascule lit pour le sauvegarder sous sa clé.
+  useLayoutEffect(() => { messagesRef.current = messages; }, [messages]);
+
   // ── Project switching ──
-  useEffect(() => {
+  // ⚠️ ① ÉTANCHÉITÉ : la bascule du fil est un `useLayoutEffect` (et non un
+  // `useEffect`). Un `useEffect` s'exécute APRÈS le paint, dans une tâche
+  // ULTÉRIEURE : entre le commit qui affiche le projet B et cet effet,
+  // `currentProjectIdRef` valait déjà B alors que `messagesRef` portait encore
+  // le fil de A (fenêtre d'un rendu). Une frame WS traitée dans cette fenêtre
+  // (pi_history de B, pi_event de B) travaillait alors sur le fil de A. Le
+  // `useLayoutEffect` s'exécute SYNCHRONEMENT à la fin du commit : aucune frame
+  // WS ne peut s'intercaler entre « le projet affiché devient B » et « le fil
+  // devient celui de B ».
+  useLayoutEffect(() => {
     // (C4) Le bandeau de reprise est propre au run du projet affiché : on le
     // retire au changement de projet (les événements d'un autre projet ne
     // doivent jamais laisser un bandeau orphelin).
     retryStateRef.current = null;
     setRetryState(null);
+    // (④ nettoyage) La confirmation « /new : effacer la conversation ? » est
+    // propre au projet où elle a été demandée : elle ne reste pas ouverte
+    // après un changement de projet.
+    setConfirmNewChat(false);
     // (③ étanchéité) La fenêtre « pi_history à ignorer après /new ou /clear »
     // est propre au projet où la commande a été lancée : elle est refermée au
     // changement de projet (sinon le premier pi_history du projet qu'on ouvre
@@ -430,6 +482,11 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // Une restauration asynchrone encore en vol est invalidée : la mémoire du
       // hook est la vérité vivante du fil.
       cacheRestoreSeqRef.current += 1;
+      // (② étanchéité) Le contenu affiché et son PROPRIÉTAIRE sont posés
+      // ENSEMBLE : `messagesRef` ne porte jamais le fil d'un autre projet que
+      // `messagesOwnerRef`.
+      messagesOwnerRef.current = projectId;
+      messagesRef.current = stored;
       setMessages(stored);
       // Contenu tenu à jour par les events/pi_history backend : vérité vivante.
       setLocalCacheOnly(false);
@@ -444,6 +501,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // LECTURE ASYNCHRONE : elle ne s'applique que si, entre-temps, aucune
       // autre source (events live, pi_history) n'a rempli le fil — sinon on
       // écraserait la vérité backend par un snapshot périmé.
+      // (②) Bascule vers un fil VIDE : il appartient désormais à CE projet.
+      messagesOwnerRef.current = projectId;
+      messagesRef.current = [];
       setMessages([]);
       setLocalCacheOnly(false);
       const requestedProject = projectId;
@@ -460,6 +520,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
           return;
         }
         chatHistory.saveMessages(snap.messages);
+        // (②) Propriétaire + miroir posés avec le contenu restauré.
+        messagesOwnerRef.current = requestedProject;
+        messagesRef.current = snap.messages;
         setMessages(snap.messages);
         // Contenu issu du CACHE (pas du backend) : bandeau discret jusqu'à
         // la première resync pi_history.
@@ -477,8 +540,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     loadingEarlierRef.current = false;
   }, [projectId]);
 
-  // Instant ref sync (cheap)
-  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  // Instant ref sync (cheap) — les deux refs miroir restantes sont des effets
+  // PASSIFS : elles ne portent pas de contenu de fil (aucun risque de
+  // contamination inter-projets).
   useEffect(() => { serverHistoryMetaRef.current = serverHistoryMeta; }, [serverHistoryMeta]);
   useEffect(() => { loadingEarlierRef.current = loadingEarlier; }, [loadingEarlier]);
 
@@ -589,7 +653,17 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // (① étanchéité) le projet AFFICHÉ est lu dans la ref synchrone, pas dans
       // la fermeture de l'effet : un pi_history pour A traité juste après le
       // passage à B ne doit pas écrire le fil de A dans l'affichage de B.
-      const existing = pid === currentProjectIdRef.current ? messagesRef.current : chatHistory.getMessagesFor(pid);
+      const existing = liveThreadFor(
+        pid,
+        currentProjectIdRef.current,
+        messagesRef.current,
+        messagesOwnerRef.current,
+        chatHistory.getMessagesFor(pid),
+      );
+      // (③ étanchéité) Les `_streaming` candidats au ré-attachement sont pris
+      // UNIQUEMENT dans `existing`, c'est-à-dire le fil du BON projet (état
+      // vivant s'il est affiché ET que le slot lui appartient, sinon son store) :
+      // un `_streaming` d'un autre projet ne peut plus être ré-attaché ici.
       const streamingMsgs = existing.filter(m => m._streaming);
 
       // needsHistory (filet de secours, régression 6210d1c) : un pi_history
@@ -650,6 +724,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
         // contenu légitime (le poison ne survit pas à l'écriture).
         if (!localCacheDisabledRef.current) void writeThreadCache(pid, keptEmpty);
         if (pid === currentProjectIdRef.current) {
+          // (②) contenu + propriétaire + miroir posés ensemble.
+          messagesOwnerRef.current = pid;
+          messagesRef.current = keptEmpty;
           setMessages(keptEmpty);
           setLocalCacheOnly(false);
           if (streamingMsgs.length > 0) {
@@ -763,6 +840,9 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       chatHistory.saveMessagesFor(finalMerged, pid);
 
       if (pid === currentProjectIdRef.current) {
+        // (②) contenu + propriétaire + miroir posés ensemble.
+        messagesOwnerRef.current = pid;
+        messagesRef.current = finalMerged;
         setMessages(finalMerged);
         // La vérité backend est affichée : le bandeau cache local tombe.
         setLocalCacheOnly(false);
@@ -796,7 +876,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // curseur au nouveau projet affiché mélangerait deux listes distinctes
       // (la resync à l'activation re-pose un curseur frais de toute façon).
       // (① étanchéité) projet affiché lu dans la ref synchrone.
-      if (pid !== currentProjectIdRef.current) return;
+      // (② étanchéité) et le contenu du slot affiché doit APPARTENIR à ce
+      // projet : sinon `prependHistoryBatch(prev, …)` préfixerait le fil d'un
+      // autre projet.
+      if (pid !== currentProjectIdRef.current || messagesOwnerRef.current !== pid) {
+        console.warn(`[history] pi_history_page ignoré : projectId=${pid}, affiché=${currentProjectIdRef.current}, propriétaire du fil=${messagesOwnerRef.current ?? "aucun"}`);
+        return;
+      }
       // Désarmement du loader + timeout de sécurité.
       if (loadingEarlierTimerRef.current) clearTimeout(loadingEarlierTimerRef.current);
       loadingEarlierRef.current = false;
@@ -835,6 +921,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
     const meta = serverHistoryMetaRef.current;
     if (!meta || !meta.hasMore || !projectId) return;
     if (loadingEarlierRef.current) return; // anti double-clic
+    if (messagesOwnerRef.current !== projectId) return; // (②) fil d'un autre projet
     const first = messagesRef.current[0];
     loadingEarlierRef.current = true;
     setLoadingEarlier(true);
@@ -1213,7 +1300,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // event). Le run est rattaché au toolCall `delegate` (FIFO + fonction).
       if (evt.type === "subagent") {
         const env = evt as unknown as SubagentEnvelope;
-        const msgs = pid === currentProjectIdRef.current ? messagesRef.current : chatHistory.getMessagesFor(pid);
+        const msgs = liveThreadFor(
+          pid,
+          currentProjectIdRef.current,
+          messagesRef.current,
+          messagesOwnerRef.current,
+          chatHistory.getMessagesFor(pid),
+        );
         // ÉTANCHÉITÉ inter-projets : le pid de la frame borne le run — le store
         // ignore les enveloppes incohérentes, marque chaque run de son projet
         // et ne le rattachera qu'aux toolCalls `delegate` du même projet. Un
@@ -1226,7 +1319,13 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // ── Message content updates — route to the correct project's store ──
       // (① étanchéité) projet AFFICHÉ lu dans la ref synchrone : la fermeture de
       // cet effet peut être en retard d'un render sur le nouveau projet.
-      if (pid === currentProjectIdRef.current) {
+      // (② étanchéité) DOUBLE condition : la frame doit viser le projet affiché
+      // **et** le contenu du slot affiché doit lui APPARTENIR
+      // (`messagesOwnerRef`). Si le propriétaire est un autre projet, l'event
+      // n'est pas appliqué au tableau affiché (celui de l'autre projet) : il
+      // part dans le store du projet visé (branche « autre projet » ci-dessous),
+      // que la bascule relira.
+      if (pid === currentProjectIdRef.current && messagesOwnerRef.current === pid) {
         // (C4) Reprises automatiques (auto_retry_start/auto_retry_end, relayés
         // par le backend) : bandeau discret pendant le backoff ; retiré à la
         // fin de la reprise (succès, échec définitif, annulation).
@@ -1312,8 +1411,10 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // (①③ étanchéité) `projectId` EXIGÉ : un résultat de commande sans
       // projectId (ou d'un autre projet) n'entre pas dans le fil affiché —
       // avant, un `msg.projectId` ABSENT passait la garde.
-      if (!msg.projectId || msg.projectId !== currentProjectIdRef.current) {
-        console.warn(`[chat] pi_command_result ignoré : projectId=${msg.projectId ?? "absent"}, projet affiché=${currentProjectIdRef.current}`);
+      // (② étanchéité) le contenu du slot affiché doit aussi APPARTENIR à ce
+      // projet (sinon on ajouterait la ligne de commande au fil d'un autre).
+      if (!msg.projectId || msg.projectId !== currentProjectIdRef.current || messagesOwnerRef.current !== msg.projectId) {
+        console.warn(`[chat] pi_command_result ignoré : projectId=${msg.projectId ?? "absent"}, projet affiché=${currentProjectIdRef.current}, propriétaire du fil=${messagesOwnerRef.current ?? "aucun"}`);
         return;
       }
       if (msg.result) setMessages(prev => [...prev, { id:`cmd-${Date.now()}`, role:"user", content:msg.result, thinking:"", toolCalls:[], timestamp:Date.now(), customType:"pi_command", display:true }]);
@@ -1337,8 +1438,8 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
       // de `pi_command_result`) : l'erreur d'un autre projet ne s'affiche pas.
       // (①③ étanchéité) `projectId` EXIGÉ (idem pi_command_result) : une
       // erreur sans projet ne s'affiche pas dans le bandeau du projet affiché.
-      if (!msg.projectId || msg.projectId !== currentProjectIdRef.current) {
-        console.warn(`[chat] erreur WS ignorée : projectId=${msg.projectId ?? "absent"}, projet affiché=${currentProjectIdRef.current}`);
+      if (!msg.projectId || msg.projectId !== currentProjectIdRef.current || messagesOwnerRef.current !== msg.projectId) {
+        console.warn(`[chat] erreur WS ignorée : projectId=${msg.projectId ?? "absent"}, projet affiché=${currentProjectIdRef.current}, propriétaire du fil=${messagesOwnerRef.current ?? "aucun"}`);
         return;
       }
       const text = typeof msg.error === "string" ? msg.error : t('chat.serverError');
@@ -1448,7 +1549,7 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
         // (② étanchéité) Garde RE-VÉRIFIÉE ici : cet updater peut s'exécuter
         // dans un render ULTÉRIEUR (celui de la bascule de projet) → on
         // n'ajoute alors rien au fil affiché et on n'écrit pas le store.
-        if (projectId !== currentProjectIdRef.current) return prev;
+        if (projectId !== currentProjectIdRef.current || messagesOwnerRef.current !== projectId) return prev;
         const next = appendMessageDedup(prev, { id: clientMsgId, clientMsgId, role:"user", content:display, thinking:"", toolCalls:[], timestamp: optimisticTs, images:imageAttachments.length>0?imageAttachments:undefined, attachmentRefs:attachmentRefs.length>0?attachmentRefs:undefined });
         chatHistory.saveMessagesFor(next, projectId);
         return next;
@@ -1535,7 +1636,17 @@ export function ChatView({ send, on, activeProject, isStreaming, streamingStalle
   // images, steer vs prompt). Les pièces jointes sont reconstruites depuis le
   // message affiché (vignettes + ids d'attachement).
   const handleRetryMessage = useCallback((anchorId: string) => {
-    const args = buildRetrySendArgs(messagesRef.current, anchorId);
+    // (② étanchéité) ancre cherchée dans le fil du projet de l'envoi (état
+    // vivant s'il lui appartient, sinon son store) — jamais dans celui d'un
+    // autre projet.
+    const own = liveThreadFor(
+      projectId,
+      currentProjectIdRef.current,
+      messagesRef.current,
+      messagesOwnerRef.current,
+      chatHistory.getMessagesFor(projectId),
+    );
+    const args = buildRetrySendArgs(own, anchorId);
     if (!args) {
       setError(t("chat.providerErrorRetryNoMessage"));
       return;
