@@ -138,6 +138,18 @@ ne sont pas traduites, l'interface les affiche telles quelles.
 > (`invalid_origin_list`, `too_many_origins`…) : elles sont **inchangées** (des
 > clients/tests s'y fient) et doublées d'un `code` préfixé `SETTINGS_*`.
 
+### Graphe de code CBM — `backend/src/routes/cbm.ts`, `backend/src/pi/cbm-reindex.ts`
+
+| Code | Texte anglais (`error`) | HTTP |
+| --- | --- | --- |
+| `CBM_PROJECT_ID_REQUIRED` | `projectId is required` | 400 |
+| `CBM_PROJECT_NOT_FOUND` | `Project not found` | 404 |
+| `CBM_PROJECT_CWD_MISSING` | `Project has no directory to index` | 400 |
+| `CBM_LINKED_NO_SUBPROJECTS` | `Linked project has no resolvable sub-project to index` | 400 |
+| `CBM_REINDEX_IN_PROGRESS` | `A CBM reindex is already running` | 409 |
+| `CBM_BINARY_NOT_FOUND` | `codebase-memory-mcp binary not found at <chemin>` | 503 |
+| `CBM_REINDEX_FAILED` | `CBM indexing failed: <message de CBM>` (+ `report` par cible) | 502 |
+
 ## 4. Garde-fous automatiques
 
 - **Backend** — `backend/src/routes/api-error-codes.test.ts` :

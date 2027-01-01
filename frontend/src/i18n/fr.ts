@@ -395,6 +395,18 @@ export const fr = {
         remoteHostUnknown:
           "Impossible de déterminer l'hôte du dépôt : vérifiez l'URL distante (par exemple https://gitlab.exemple.fr/groupe/projet.git). Rien n'a été enregistré.",
       },
+      // ── Graphe de code CBM (routes/cbm.ts, pi/cbm-reindex.ts) ──
+      cbm: {
+        projectIdRequired: "L'identifiant du projet (projectId) est requis.",
+        projectNotFound: "Projet introuvable.",
+        projectCwdMissing: "Le projet n'a aucun dossier à indexer.",
+        linkedNoSubprojects:
+          "Ce projet lié n'a aucun sous-projet résolu à indexer (vérifiez les liens du projet lié).",
+        reindexInProgress: "Une indexation CBM est déjà en cours : réessayez dans un instant.",
+        binaryNotFound:
+          "Le binaire codebase-memory-mcp est introuvable : le graphe CBM est indisponible.",
+        reindexFailed: "L'indexation CBM a échoué.",
+      },
     },
   },
 
@@ -1628,6 +1640,12 @@ export const fr = {
   gitPanel: {
     linkedProjects: "Projets liés",
     pushAll: "Tout pousser",
+    cbmUpdate: "Mettre à jour CBM",
+    cbmUpdating: "Indexation CBM…",
+    cbmUpdateTitle:
+      "Réindexer le graphe CBM du projet courant (tous les sous-projets en mode lié)",
+    cbmUpdateDone: (n: number) => `CBM à jour — ${n} dépôt(s) indexé(s)`,
+    cbmUpdateFailed: "Échec de l'indexation CBM",
     refresh: "Actualiser le statut git",
     emptyLinked: "Aucun projet lié à afficher — ajoutez des sous-projets via le menu du projet lié.",
     pull: "Tirer",

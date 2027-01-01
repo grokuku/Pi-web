@@ -9,6 +9,13 @@ import { isPathAllowed } from "../utils/path-security.js";
 // Le binaire est EMBARQUÉ DANS L'IMAGE (/opt/cbm/bin, hors volume /app/.data) et
 // surchargeable par CBM_BIN_PATH. Ne jamais recopier de littéral ici.
 import { CBM_BIN_PATH as BIN_PATH } from "../pi/cbm-bin.js";
+import { getLinkedSubprojectsByCwd, getProject } from "../projects/manager.js";
+import {
+  CbmReindexInProgressError,
+  isLinkedCwd,
+  reindexCbm,
+  resolveCbmReindexTargets,
+} from "../pi/cbm-reindex.js";
 
 const router = Router();
 
@@ -136,6 +143,67 @@ router.get("/status", async (_req: Request, res: Response) => {
       cumulative,
     });
   } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// POST /api/cbm/reindex — (ré)indexation CBM À LA DEMANDE du projet courant.
+//
+// Bouton « Mettre à jour CBM » du GitPanel. Le `projectId` est OBLIGATOIRE
+// (jamais deviné : 400 sinon). En mode LIÉ (storage === "linked" ou marqueur
+// `.pi-web-linked` dans le cwd), on indexe CHAQUE sous-projet à sa racine
+// réelle (CBM ne suit pas les symlinks) ; sinon le projet seul.
+//
+// Synchrone côté HTTP (le bouton montre « en cours… » puis le compte-rendu) :
+// une seule indexation à la fois dans le process → 409 sinon.
+// Contrat d'erreur : texte ANGLAIS + `code` (docs/api-errors.md).
+router.post("/reindex", async (req: Request, res: Response) => {
+  const projectId = typeof req.body?.projectId === "string" ? req.body.projectId.trim() : "";
+  if (!projectId) {
+    return res.status(400).json({ error: "projectId is required", code: "CBM_PROJECT_ID_REQUIRED" });
+  }
+  const project = getProject(projectId);
+  if (!project) {
+    return res.status(404).json({ error: "Project not found", code: "CBM_PROJECT_NOT_FOUND" });
+  }
+  if (!existsSync(BIN_PATH)) {
+    return res.status(503).json({
+      error: `codebase-memory-mcp binary not found at ${BIN_PATH}`,
+      code: "CBM_BINARY_NOT_FOUND",
+    });
+  }
+  try {
+    const linked = project.storage === "linked" || isLinkedCwd(project.cwd);
+    const subs = linked ? getLinkedSubprojectsByCwd(project.cwd) : [];
+    const targets = resolveCbmReindexTargets(project, linked, subs);
+    if (targets.length === 0) {
+      // Workspace lié sans sous-projet résolu (liens cassés / non déclarés) :
+      // indexer le dossier de symlinks produirait un graphe VIDE.
+      return res.status(400).json({
+        error: linked
+          ? "Linked project has no resolvable sub-project to index"
+          : "Project has no directory to index",
+        code: linked ? "CBM_LINKED_NO_SUBPROJECTS" : "CBM_PROJECT_CWD_MISSING",
+      });
+    }
+    const report = await reindexCbm(project.id, targets, linked);
+    if (!report.ok) {
+      // Compte-rendu COMPLET joint (par cible) : le premier échec donne le texte.
+      const firstFailure = report.targets.find((t) => !t.ok);
+      return res.status(502).json({
+        error: `CBM indexing failed: ${firstFailure?.error || "unknown error"}`,
+        code: "CBM_REINDEX_FAILED",
+        report,
+      });
+    }
+    res.json(report);
+  } catch (e: any) {
+    if (e instanceof CbmReindexInProgressError) {
+      return res.status(409).json({
+        error: "A CBM reindex is already running",
+        code: "CBM_REINDEX_IN_PROGRESS",
+      });
+    }
     res.status(500).json({ error: e.message });
   }
 });

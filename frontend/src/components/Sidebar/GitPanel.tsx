@@ -1027,6 +1027,35 @@ export function GitPanel({ project, linkedProjects = [], onRefresh, on }: Props)
   const [hostMessage, setHostMessage] = useState("");
   const [hostError, setHostError] = useState("");
 
+  // ── Indexation CBM à la demande (bouton « Mettre à jour CBM ») ──
+  // Le backend répond SYNCHRONE (200 + compte-rendu) : le bouton montre
+  // « Indexation CBM… » (désactivé) puis le résultat ou l'erreur traduite par
+  // `code`. Une seule indexation à la fois dans le process backend (409).
+  const [cbmUpdating, setCbmUpdating] = useState(false);
+  const [cbmMessage, setCbmMessage] = useState("");
+  const [cbmError, setCbmError] = useState("");
+
+  const updateCbm = useCallback(async (): Promise<void> => {
+    if (cbmUpdating) return; // jamais deux indexations depuis le même clic répété
+    setCbmUpdating(true);
+    setCbmMessage("");
+    setCbmError("");
+    try {
+      const res = await fetch("/api/cbm/reindex", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: project.id }),
+      });
+      const data = await parseJsonResponse<{ indexed?: number; total?: number }>(res, apiErrorLabels(t));
+      setCbmMessage(t("gitPanel.cbmUpdateDone", data?.indexed ?? 0));
+    } catch (err: any) {
+      // Message DÉJÀ traduit par `parseJsonResponse` si le `code` est connu.
+      setCbmError(err?.message || t("gitPanel.cbmUpdateFailed"));
+    } finally {
+      setCbmUpdating(false);
+    }
+  }, [cbmUpdating, project.id, t]);
+
   // ── Sections en chargement (ids projet) : le spinner ⟳ de l'en-tête reflète
   // un chargement RÉEL au lieu de rester bloqué sur « refreshKey > 0 » ──
   const loadingIdsRef = useRef<Set<string>>(new Set());
@@ -1317,18 +1346,57 @@ export function GitPanel({ project, linkedProjects = [], onRefresh, on }: Props)
 
           {/* ── Push ALL (en bas) : un commit + push pour CHAQUE projet lié ──
               Réutilise le CommitPushModal du placeholder : le backend détecte
-              storage === "linked" et pousse chaque sous-projet séparément. */}
-          <div className="pt-1.5">
-            <button
-              onClick={() => setShowPushAllModal(true)}
-              className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 border border-hacker-accent/50 text-[0.75rem] text-hacker-accent hover:bg-hacker-accent/10 transition-colors"
-              title={t('commitPush.linkedPushAll')}
-            >
-              <HolafIcon name="arrow-up" size={12} />
-              {t('gitPanel.pushAll')}
-            </button>
-          </div>
+              storage === "linked" et pousse chaque sous-projet séparément.
+              → déplacé dans la rangée d'actions globales, sous les sections. */}
         </>
+      )}
+
+      {/* ── Actions globales du panneau : « Mettre à jour CBM » À GAUCHE de
+          « Tout pousser » (même rangée, même style). La réindexation CBM
+          s'applique au projet courant — ou à TOUS les sous-projets en mode lié
+          (le backend détecte `storage === "linked"`). « Tout pousser »
+          n'existe que pour un projet LIÉ (agrégateur de sous-projets). */}
+      <div className="pt-1.5 flex gap-1.5">
+        <button
+          onClick={updateCbm}
+          disabled={cbmUpdating}
+          data-testid="cbm-update"
+          className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 border border-hacker-accent/50 text-[0.75rem] text-hacker-accent hover:bg-hacker-accent/10 transition-colors disabled:opacity-40"
+          title={t("gitPanel.cbmUpdateTitle")}
+        >
+          <HolafIcon name="refresh" size={12} className={cbmUpdating ? "animate-spin" : ""} />
+          {cbmUpdating ? t("gitPanel.cbmUpdating") : t("gitPanel.cbmUpdate")}
+        </button>
+        {linkedProjects.length > 0 && (
+          <button
+            onClick={() => setShowPushAllModal(true)}
+            className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 border border-hacker-accent/50 text-[0.75rem] text-hacker-accent hover:bg-hacker-accent/10 transition-colors"
+            title={t("commitPush.linkedPushAll")}
+          >
+            <HolafIcon name="arrow-up" size={12} />
+            {t("gitPanel.pushAll")}
+          </button>
+        )}
+      </div>
+
+      {/* Retour honnête de l'indexation CBM (court : succès ou erreur). */}
+      {cbmMessage && (
+        <div
+          className="text-hacker-accent text-[0.6875rem] mt-1 flex items-center gap-1"
+          data-testid="cbm-update-message"
+        >
+          <HolafIcon name="check" size={10} />
+          <span className="flex-1 break-words">{cbmMessage}</span>
+        </div>
+      )}
+      {cbmError && (
+        <div
+          className="text-hacker-error text-[0.6875rem] mt-1 flex items-start gap-1"
+          data-testid="cbm-update-error"
+        >
+          <HolafIcon name="alert-triangle" size={10} className="shrink-0 mt-0.5" />
+          <span className="flex-1 break-words">{cbmError}</span>
+        </div>
       )}
 
       {/* Cas limite : placeholder sans lien résolu → note discrète */}

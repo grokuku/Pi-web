@@ -401,6 +401,18 @@ export const en = {
         remoteHostUnknown:
           "Cannot determine the host of this repository: check the remote URL (for example https://gitlab.example.com/group/project.git). Nothing was saved.",
       },
+      // ── CBM code graph (routes/cbm.ts, pi/cbm-reindex.ts) ──
+      cbm: {
+        projectIdRequired: "The project id (projectId) is required.",
+        projectNotFound: "Project not found.",
+        projectCwdMissing: "The project has no directory to index.",
+        linkedNoSubprojects:
+          "This linked project has no resolvable sub-project to index (check the linked project links).",
+        reindexInProgress: "A CBM reindex is already running: try again in a moment.",
+        binaryNotFound:
+          "The codebase-memory-mcp binary could not be found: the CBM graph is unavailable.",
+        reindexFailed: "CBM indexing failed.",
+      },
     },
   },
 
@@ -1620,6 +1632,12 @@ export const en = {
   gitPanel: {
     linkedProjects: "Linked projects",
     pushAll: "Push All",
+    cbmUpdate: "Update CBM",
+    cbmUpdating: "CBM indexing…",
+    cbmUpdateTitle:
+      "Reindex the CBM graph for the current project (all sub-projects in linked mode)",
+    cbmUpdateDone: (n: number) => `CBM up to date — ${n} repository(ies) indexed`,
+    cbmUpdateFailed: "CBM indexing failed",
     refresh: "Refresh git status",
     emptyLinked: "No linked projects to show — add sub-projects in the linked project menu.",
     pull: "Pull",

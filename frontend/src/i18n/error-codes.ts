@@ -163,6 +163,15 @@ export const ERROR_CODE_KEYS: Record<string, string> = {
   IMAGES_INJECT_PATH_INVALID: "error.server.images.injectPathInvalid",
   IMAGES_INJECT_FILE_NOT_FOUND: "error.server.images.injectFileNotFound",
   IMAGES_INJECT_NOT_IMAGE: "error.server.images.injectNotImage",
+
+  // ── Graphe de code CBM — réindexation à la demande (routes/cbm.ts, pi/cbm-reindex.ts) ──
+  CBM_PROJECT_ID_REQUIRED: "error.server.cbm.projectIdRequired",
+  CBM_PROJECT_NOT_FOUND: "error.server.cbm.projectNotFound",
+  CBM_PROJECT_CWD_MISSING: "error.server.cbm.projectCwdMissing",
+  CBM_LINKED_NO_SUBPROJECTS: "error.server.cbm.linkedNoSubprojects",
+  CBM_REINDEX_IN_PROGRESS: "error.server.cbm.reindexInProgress",
+  CBM_BINARY_NOT_FOUND: "error.server.cbm.binaryNotFound",
+  CBM_REINDEX_FAILED: "error.server.cbm.reindexFailed",
 };
 
 /** Clé i18n d'un code serveur (undefined si le code est inconnu). */
