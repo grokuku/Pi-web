@@ -363,6 +363,9 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
   const [streamSilenceTimeoutMs, setStreamSilenceTimeoutMs] = useState(900000);
   // Garde-fou de dernier recours (stocké en ms, affiché en minutes ; 0 = désactivé).
   const [agentHardTimeoutMs, setAgentHardTimeoutMs] = useState(0);
+  // Marge de SORTIE (plafond « sortie ≤ fenêtre − entrée ») : texte du champ,
+  // vide = marge automatique (1 % de la fenêtre, bornée 1 024 … 4 096).
+  const [outputMargin, setOutputMargin] = useState<string>("");
   const [concurrencyStats, setConcurrencyStats] = useState<any>(null);
 
   // ── Webclaw config state ──
@@ -506,6 +509,44 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
 
   // Load concurrency config on mount
   useEffect(() => { loadConcurrencyConfig(); }, [loadConcurrencyConfig]);
+
+  // ── Marge de SORTIE (réglage global, stocké côté serveur) ──
+  const loadOutputMargin = useCallback(async () => {
+    try {
+      const res = await fetch("/api/settings/output-margin");
+      if (!res.ok) return;
+      const data = await res.json();
+      setOutputMargin(typeof data.margin === "number" ? String(data.margin) : "");
+    } catch { /* réglage optionnel : on garde le défaut */ }
+  }, []);
+
+  const saveOutputMargin = async () => {
+    try {
+      const raw = outputMargin.trim();
+      const margin = raw === "" ? null : Number(raw);
+      if (margin !== null && !Number.isInteger(margin)) {
+        toast(t("settings.general.outputCap.saveError"), "error");
+        return;
+      }
+      const res = await fetch("/api/settings/output-margin", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ margin }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast(resolveServerError(t, data, t("settings.general.outputCap.saveError")), "error");
+        return;
+      }
+      setOutputMargin(typeof data?.margin === "number" ? String(data.margin) : "");
+      toast(t("common.saved"), "success");
+    } catch (e: any) {
+      console.error("[output-cap] Failed to save margin:", e);
+      toast(t("settings.general.outputCap.saveError"), "error");
+    }
+  };
+
+  useEffect(() => { loadOutputMargin(); }, [loadOutputMargin]);
   // Auto-refresh de l'usage par provider, tant que l'onglet Général est actif
   // (= la modale est ouverte) ; le timer est nettoyé au changement d'onglet
   // et au démontage du composant.
@@ -633,6 +674,9 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                     await loadLibrary();
                     onModelApplied?.();
                   }}
+                  // Le bloc de réglage de la marge de sortie (« ⤒ PLAFOND DE SORTIE »)
+                  // vit dans l'onglet Général de CETTE modale : renvoi direct.
+                  onOpenMarginSettings={() => setTab("general")}
                 />
               )}
             </div>
@@ -1311,11 +1355,44 @@ export function SettingsModal({ onClose, session, onModelApplied, onLayoutChange
                 </div>
               </div>
 
+              {/* Plafond de SORTIE — « sortie ≤ fenêtre − entrée », par requête */}
+              <div className="border border-hacker-border bg-hacker-surface/50">
+                <div className="px-3 py-2 border-b border-hacker-border bg-hacker-bg/50 flex items-center gap-2">
+                  <span className="text-xs font-bold text-hacker-accent tracking-wider">⤒ {t('settings.general.outputCap.title')}</span>
+                </div>
+                <div className="p-3 space-y-3">
+                  <p className="text-[11px] text-hacker-text-dim">
+                    {t('settings.general.outputCap.description')}
+                  </p>
+                  <div>
+                    <label className="text-hacker-text-dim text-xs block mb-1">
+                      {t('settings.general.outputCap.margin')}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={65536}
+                      step={1}
+                      value={outputMargin}
+                      placeholder={t('settings.general.outputCap.marginAuto')}
+                      onChange={e => setOutputMargin(e.target.value)}
+                      className="input-hacker w-40 text-xs py-1.5 px-2"
+                    />
+                    <div className="text-[10px] text-hacker-text-dim/70 mt-1">
+                      {t('settings.general.outputCap.marginHint')}
+                    </div>
+                  </div>
+                  <button onClick={saveOutputMargin}
+                    className="btn-hacker text-xs px-4 py-1.5">
+                    {t('settings.general.outputCap.save')}
+                  </button>
+                </div>
+              </div>
+
               {/* Placeholder for future options */}
               <div className="text-[11px] text-hacker-text-dim text-center py-4 border border-hacker-border/30 border-dashed">
                 {t('settings.general.additional')}
-              </div>
-            </div>
+              </div>            </div>
           )}
 
           {/* Images Tab — génération d'images via un serveur ComfyUI */}

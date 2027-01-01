@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { PiLogo } from "../common/PiLogo";
 import { HolafIcon } from "../icons/HolafIcon";
 import { ModalDialog } from "../common/ModalDialog";
-import type { ModelLibrary, RegisteredModel, ProviderConfig, DiscoveredModel, ProviderType } from "../../types";
+import type { ModelLibrary, RegisteredModel, ProviderConfig, DiscoveredModel, ProviderType, OutputCapIndication } from "../../types";
 import { PROVIDER_PRESETS, resolveModelCapability } from "../../types";
 import { useTranslation, type TFunction } from "../../i18n";
 import { resolveServerError } from "../../i18n/error-codes";
@@ -563,7 +563,7 @@ function ProviderEditPanel({ provider, onSave, onCancel, onTest, testing, testBu
 
 // ── Models Tab (two-column selector) ───────────────────────
 
-export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSetDefault, loading, setLoading, setError, setStatus, refreshLibrary }: {
+export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSetDefault, loading, setLoading, setError, setStatus, refreshLibrary, onOpenMarginSettings }: {
   library: ModelLibrary;
   providers: ProviderConfig[];
   onAdd: (models: Omit<RegisteredModel, "id">[]) => Promise<void>;
@@ -575,6 +575,8 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
   setError: (e: string) => void;
   setStatus: (s: string) => void;
   refreshLibrary: () => Promise<void>;
+  /** Renvoi vers le réglage de la marge (bloc « ⤒ PLAFOND DE SORTIE » de Réglages → Général). Absent = simple mention. */
+  onOpenMarginSettings?: () => void;
 }) {
   const { t } = useTranslation();
   const [selectedAvailable, setSelectedAvailable] = useState<Set<string>>(new Set());
@@ -588,6 +590,10 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
   const [editingModelId, setEditingModelId] = useState<string | null>(null);
   const [editCtx, setEditCtx] = useState("");
   const [editMaxTokens, setEditMaxTokens] = useState("");
+  // Indication du plafond de sortie pour le BROUILLON en cours d'édition
+  // (fenêtre + sortie max saisies). Calculée par le SERVEUR
+  // (`GET /api/model-library/output-cap`) → une seule source de la formule.
+  const [draftCap, setDraftCap] = useState<OutputCapIndication | null>(null);
   const [editVisionOverride, setEditVisionOverride] = useState<"auto" | "yes" | "no">("auto");
   const [editAudioOverride, setEditAudioOverride] = useState<"auto" | "yes" | "no">("auto");
   const [editReasoningOverride, setEditReasoningOverride] = useState<"auto" | "yes" | "no">("auto");
@@ -597,6 +603,32 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
 
   // Composite key helper: `${providerId}::${modelId}`
   const compKey = (provId: string, modelId: string) => `${provId}::${modelId}`;
+
+  // Indication du plafond du modèle EN COURS D'ÉDITION : relue côté serveur à
+  // chaque changement de brouillon (anti-rebond 200 ms). Le calcul n'est jamais
+  // refait ici — le serveur applique la formule du clamp (`output-cap.ts`).
+  useEffect(() => {
+    if (!editingModelId) { setDraftCap(null); return; }
+    const ctx = parseInt(editCtx, 10);
+    const max = parseInt(editMaxTokens, 10);
+    const params = new URLSearchParams();
+    if (Number.isFinite(ctx) && ctx > 0) params.set("contextWindow", String(ctx));
+    if (Number.isFinite(max) && max > 0) params.set("maxTokens", String(max));
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/model-library/output-cap?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        setDraftCap(asOutputCapIndication(data));
+      } catch {
+        // Indication FACULTATIVE : une lecture en échec n'empêche pas d'éditer.
+        if (!cancelled) setDraftCap(null);
+      }
+    }, 200);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [editingModelId, editCtx, editMaxTokens]);
 
   // Sync filters when providers change (add new, remove gone)
   useEffect(() => {
@@ -1047,7 +1079,8 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
                       </span>
                     </button>
                     {editingModelId === m.id && (
-                      <div className="flex items-center gap-2 px-3 py-1.5 bg-hacker-surface border-b border-hacker-border/50 text-[0.6875rem] flex-wrap">
+                      <div className="px-3 py-1.5 bg-hacker-surface border-b border-hacker-border/50 text-[0.6875rem] space-y-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <label className="text-hacker-text-dim whitespace-nowrap">{t('modelLibrary.ctx')}</label>
                         <input
                           type="number"
@@ -1118,6 +1151,10 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
                           className="px-2 py-0.5 text-hacker-text-dim hover:text-hacker-text"
                         >{t('modelLibrary.cancelInline')}</button>
                       </div>
+                      {/* Indication du PLAFOND DE SORTIE, pleine largeur, sous la case « sortie max » :
+                          ce que la valeur saisie donnera réellement à l'envoi. */}
+                      <OutputCapHint indication={draftCap} onOpenMarginSettings={onOpenMarginSettings} />
+                      </div>
                     )}
                   </div>
                 );
@@ -1164,7 +1201,107 @@ export function ModelsTab({ library, providers, onAdd, onUpdate, onRemove, onSet
     </div>
   );
 }
+// ── Plafond de sortie : indication sous la case « sortie max » ─────────────
+
+/**
+ * Normalise la réponse de `GET /api/model-library/output-cap` (contrat tolérant :
+ * toute réponse inattendue → `null`, jamais un chiffre fabriqué).
+ */
+export function asOutputCapIndication(data: any): OutputCapIndication | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (!("plafond" in data) || !("sortieEffective" in data)) return null;
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
+  return {
+    fenetre: numOrNull(data.fenetre),
+    marge: numOrNull(data.marge),
+    margeSource: data.margeSource === "reglee" ? "reglee" : data.margeSource === "auto" ? "auto" : null,
+    plafond: numOrNull(data.plafond),
+    sortieEffective: numOrNull(data.sortieEffective),
+    plafonne: data.plafonne === true,
+  };
+}
+
+/**
+ * Bloc « ⤒ PLAFOND DE SORTIE » affiché pleine largeur sous la case « sortie max »
+ * du modèle en cours d'édition : fenêtre, marge, plafond, maximum effectif, et
+ * l'alerte « plafonné à X » quand la valeur saisie dépasse le plafond.
+ *
+ * Fenêtre inconnue ⇒ mention explicite et AUCUN chiffre de plafond (on n'invente
+ * jamais une capacité). Les valeurs viennent du serveur : aucune formule ici.
+ */
+export function OutputCapHint({ indication, onOpenMarginSettings }: {
+  indication: OutputCapIndication | null;
+  onOpenMarginSettings?: () => void;
+}) {
+  const { t } = useTranslation();
+  // Indication pas encore reçue du serveur : rien plutôt qu'un chiffre faux.
+  if (!indication) return null;
+  const fenetre = indication.fenetre;
+  const plafond = indication.plafond;
+  const connue = fenetre !== null && plafond !== null;
+
+  return (
+    <div className="w-full border border-hacker-border/60 bg-hacker-bg/40 px-2 py-1.5 space-y-1" data-testid="output-cap-hint">
+      <div className="text-hacker-accent/80 tracking-widest text-[0.625rem]">
+        ⤒ {t('modelLibrary.outputCap.title')}
+      </div>
+      {connue ? (
+        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-hacker-text-dim">
+          <span>{t('modelLibrary.outputCap.window', fmtTokens(fenetre))}</span>
+          <span>
+            {indication.margeSource === "reglee"
+              ? t('modelLibrary.outputCap.marginSet', fmtTokens(indication.marge ?? 0))
+              : t('modelLibrary.outputCap.marginAuto', fmtTokens(indication.marge ?? 0))}
+          </span>
+          <span>{t('modelLibrary.outputCap.cap', fmtTokens(plafond))}</span>
+          {indication.sortieEffective !== null ? (
+            <span className="text-hacker-text-bright">
+              {t('modelLibrary.outputCap.effective', fmtTokens(indication.sortieEffective))}
+              {indication.plafonne && (
+                <span className="text-hacker-error ml-1">
+                  ⚠ {t('modelLibrary.outputCap.clamped', fmtTokens(plafond))}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="italic">{t('modelLibrary.outputCap.noMax')}</span>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-hacker-text-dim">
+          {/* Fenêtre inconnue : mention seule, AUCUN plafond chiffré. */}
+          <span className="text-hacker-error">⚠ {t('modelLibrary.outputCap.windowUnknown')}</span>
+          {indication.sortieEffective !== null && (
+            <span className="text-hacker-text-bright">
+              {t('modelLibrary.outputCap.effective', fmtTokens(indication.sortieEffective))}
+            </span>
+          )}
+        </div>
+      )}
+      {connue && (
+        <div className="text-hacker-text-dim/70">{t('modelLibrary.outputCap.perRequest')}</div>
+      )}
+      {onOpenMarginSettings ? (
+        <button onClick={onOpenMarginSettings} className="text-hacker-accent hover:underline">
+          {t('modelLibrary.outputCap.marginLinkButton')}
+        </button>
+      ) : (
+        <div className="text-hacker-text-dim/70">{t('modelLibrary.outputCap.marginLink')}</div>
+      )}
+    </div>
+  );
+}
+
 // ── Helpers ────────────────────────────────────────────────
+
+/**
+ * Nombre de tokens lisible, séparateur de milliers stable (indépendant de la
+ * locale et du système d'ICU) : `126720` → `126 720`.
+ */
+function fmtTokens(tokens: number): string {
+  return String(Math.round(tokens)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
 
 function fmtCtx(tokens: number): string {
   if (tokens >= 1024 * 1024) return `${(tokens / (1024 * 1024)).toFixed(1)}M`;

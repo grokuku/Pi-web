@@ -319,6 +319,9 @@ export const en = {
           "streamSilenceTimeoutMs must be 0 (unlimited) or an integer between 30000 and 86400000",
         concurrencyAgentTimeoutInvalid:
           "agentHardTimeoutMs must be an integer between 0 and 86400000",
+        outputMarginInvalid:
+          "The output margin must be an integer number of tokens (or empty for automatic)",
+        outputMarginOutOfRange: "The output margin must be between 0 and 65536 tokens",
       },
       images: {
         urlRequired: "The ComfyUI server URL is not configured.",
@@ -678,6 +681,17 @@ export const en = {
         statsLlm: (used: number, max: number, queue: number) =>
           `☎️ LLM (global default): ${used}/${max} in use${queue > 0 ? ` · ${queue} queued` : ""}`,
         saveError: "Failed to save concurrency settings",
+      },
+      // ── OUTPUT CAP: "output ≤ contextWindow − input", recomputed per request
+      // (see backend/src/pi/output-cap.ts).
+      outputCap: {
+        title: "OUTPUT CAP",
+        description: "Bounds a model's output token budget to what is left of its context window (window − input − margin), recomputed on every request.",
+        margin: "Safety margin (tokens)",
+        marginAuto: "Automatic",
+        marginHint: "Margin taken off the window before bounding the output. Empty = automatic: 1% of the window, clamped between 1024 and 4096 (128 k → 1311 · 256 k → 2622 · 1 M → 4096).",
+        save: "SAVE",
+        saveError: "Failed to save the output margin",
       },
       // ── Libry (Lot B): Pi-Web is a CLIENT of the Libry librarian service.
       // Service URL + API key (key is never echoed back) and the
@@ -1437,6 +1451,22 @@ export const en = {
     contextWindow: "Context window",
     ctx: "Ctx:",
     maxOut: "Max out:",
+    // OUTPUT CAP indication shown under the "max out" field.
+    // Values come from the server (backend/src/pi/output-cap.ts).
+    outputCap: {
+      title: "OUTPUT CAP",
+      window: (n: string) => `Context window: ${n}`,
+      marginAuto: (n: string) => `Automatic margin: ${n}`,
+      marginSet: (n: string) => `Configured margin: ${n}`,
+      cap: (n: string) => `Cap (window − margin, empty input): ${n}`,
+      effective: (n: string) => `Effective maximum: ${n}`,
+      clamped: (n: string) => `capped at ${n}`,
+      windowUnknown: "Unknown window — no cap",
+      noMax: "No declared max output (the provider decides)",
+      perRequest: "The real limit changes on every request: window − what the conversation already holds.",
+      marginLink: "Margin is set in Settings → General → ⤒ OUTPUT CAP",
+      marginLinkButton: "Set the output margin →",
+    },
     saveInline: "Save",
     cancelInline: "Cancel",
     hint: "★ = default model · 👁️ vision · 🧠 reasoning · ✎ edit context/max tokens",

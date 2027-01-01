@@ -742,6 +742,27 @@ export interface ProjectModeState extends ProjectModeConfig {
   routingState?: RoutingState;
 }
 
+/**
+ * Indication du PLAFOND DE SORTIE d'un modèle — miroir EXACT de la réponse de
+ * `GET /api/model-library/output-cap`. Le calcul est fait par le SERVEUR
+ * (`backend/src/pi/output-cap.ts#indicationPlafond`, la formule du clamp par
+ * requête) : le frontend ne la réimplémente jamais (source unique).
+ */
+export interface OutputCapIndication {
+  /** Fenêtre de contexte du modèle (`null` = inconnue → aucun plafond). */
+  fenetre: number | null;
+  /** Marge retirée de la fenêtre (`null` si la fenêtre est inconnue). */
+  marge: number | null;
+  /** Origine de la marge : réglage global ou calcul automatique. */
+  margeSource: "auto" | "reglee" | null;
+  /** Plafond = `fenêtre − marge` (entrée vide), jamais < 1. */
+  plafond: number | null;
+  /** Maximum EFFECTIF = `min(valeur saisie, plafond)`. */
+  sortieEffective: number | null;
+  /** Vrai quand la valeur saisie est abaissée par le plafond. */
+  plafonne: boolean;
+}
+
 export interface ModelLibrary {
   models: RegisteredModel[];
   defaultModelId: string | null;

@@ -127,6 +127,12 @@ export interface ModelLibrary {
   audioModelId: string | null;            // model for audio transcription (null = not configured)
   librarianModelId: string | null;        // model for librarian doc synthesis (null = use default)
   projectModes: Record<string, ProjectModeConfig>;  // projectId → mode config
+  /**
+   * Marge de sécurité retirée de la fenêtre de contexte avant de plafonner la
+   * SORTIE d'un modèle (tokens). Absente = calcul automatique
+   * `clamp(1 % de la fenêtre, 1 024, 4 096)` — voir `output-cap.ts`.
+   */
+  sortieMarge?: number;
   concurrency: {                          // Concurrency Manager config
     maxLLMSlots: number;                  // limite LLM par DÉFAUT (globale)
     providerMaxLLMSlots: Record<string, number>;  // override de limite LLM par providerId
@@ -439,6 +445,12 @@ export function migrateLibrary(data: any): ModelLibrary {
     // Normalisation systématique : providerMaxLLMSlots existe toujours ({}).
     concurrency: normalizeConcurrency(data.concurrency),
   };
+
+  // Réglage GLOBAL de la marge de sortie : conservé seulement s'il est valide
+  // (entier ≥ 0). Absent ou invalide ⇒ clé omise = calcul automatique.
+  if (typeof data.sortieMarge === "number" && Number.isFinite(data.sortieMarge) && data.sortieMarge >= 0) {
+    lib.sortieMarge = Math.floor(data.sortieMarge);
+  }
 
   // Migrate project modes
   if (data.projectModes) {

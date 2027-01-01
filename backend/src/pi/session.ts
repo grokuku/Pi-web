@@ -50,6 +50,10 @@ import {
   setBuildfarmDelivery,
 } from "./buildfarm.js";
 import { filterImagesForModel } from "./image-budget.js";
+import {
+  plafonnerSortie,
+  peutReessayerSansChamp,
+} from "./output-cap.js";
 // LOT 2 : correspondance clientMsgId (navigateur) → entrée de session, pour une
 // confirmation EXACTE des messages utilisateur dans pi_history.
 import {
@@ -188,6 +192,97 @@ const activeToolCalls: Map<
 // permet d'annoncer la DURÉE d'une tentative ratée dans le log d'erreur
 // provider (message_start → message_end). Écrasée à chaque reprise.
 const assistantAttemptStartedAt = new Map<string, number>();
+
+// ── Plafond de SORTIE (« sortie ≤ fenêtre − entrée », par requête) ──────────
+// Le budget d'un modèle ne peut pas garantir plus que ce qu'il reste de la
+// fenêtre : il est recalculé À CHAQUE REQUÊTE (output-cap.ts, fonction pure).
+// Le SDK Pi clampe déjà de son côté avec une marge ≥ 4 096 (cf. output-cap.ts) :
+// ce plafond ne peut donc jamais être PLUS BAS que le sien — il borne la
+// DÉCLARATION du modèle et reste un filet si le SDK cessait de clamper.
+/** Budget DÉCLARÉ par modèle (WeakMap : la mutation par requête ne dérive pas). */
+const declaredMaxTokensByModel = new WeakMap<object, number>();
+/** Dernier échec assistant vu par projet (pour le réessai une fois). */
+const lastAssistantErrorByProject = new Map<string, { errorMessage?: string; api?: string }>();
+/** Projets ayant déjà consommé leur réessai « sans le champ » (un seul). */
+const outputCapRetryUsedByProject = new Set<string>();
+/** Projets pour lesquels la prochaine requête part SANS budget de sortie. */
+const outputCapRetryPendingByProject = new Map<string, boolean>();
+
+/** Réglage global de la marge (absent = calcul automatique 1 % borné). */
+function readOutputMarginSetting(): number | undefined {
+  try {
+    const value = loadModelLibrary().sortieMarge;
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Applique (ou retire) le budget de sortie du modèle AVANT une requête.
+ * Appelée depuis le wrapper `convertToLlm`, qui tourne juste avant CHAQUE
+ * envoi au fournisseur.
+ */
+function applyOutputCap(model: any, session: any, projectId: string): void {
+  try {
+    if (!model || typeof model !== "object") return;
+    let declared = declaredMaxTokensByModel.get(model);
+    if (declared === undefined && typeof model.maxTokens === "number") {
+      declared = model.maxTokens;
+      declaredMaxTokensByModel.set(model, model.maxTokens);
+    }
+    if (outputCapRetryPendingByProject.get(projectId) === true) {
+      // Réessai « sans le champ » (décision 3) : le SDK n'écrit le budget que
+      // s'il est défini/positif ⇒ 0 = champ OMIS (voir champSortieOmissible).
+      model.maxTokens = 0;
+      return;
+    }
+    if (declared === undefined) return;
+    const usage = typeof session?.getContextUsage === "function" ? session.getContextUsage() : null;
+    const { maxTokens } = plafonnerSortie({
+      fenetre: model.contextWindow,
+      entree: usage?.tokens ?? null,
+      maxDemande: declared,
+      margeReglee: readOutputMarginSetting(),
+    });
+    if (typeof maxTokens === "number") model.maxTokens = maxTokens;
+  } catch {
+    // Un plafond impossible à calculer ne doit JAMAIS empêcher l'envoi.
+  }
+}
+
+/**
+ * Réessai UNE SEULE FOIS sans le champ de sortie, après une erreur
+ * fournisseur du type « max_tokens > fenêtre − entrée » (décision 3).
+ *
+ * ⚠️ Le champ ne peut être omis QUE pour les API dont le constructeur de
+ * requête n'écrit le budget que s'il est défini (openai-completions /
+ * responses / codex / azure — `champSortieOmissible`). Anthropic, Google,
+ * Mistral et Bedrock EXIGENT `max_tokens` : aucun réessai n'y est tenté (un
+ * envoi à 0 serait refusé) — l'erreur remonte telle quelle.
+ */
+function planOutputCapRetry(projectId: string, session: any): boolean {
+  const last = lastAssistantErrorByProject.get(projectId);
+  lastAssistantErrorByProject.delete(projectId);
+  if (!last) return false;
+  const ag = session as any;
+  const model = ag?.model ?? ag?.agent?.model;
+  const api = last.api ?? model?.api;
+  if (!peutReessayerSansChamp({
+    errorMessage: last.errorMessage ?? "",
+    api,
+    dejaReessaye: outputCapRetryUsedByProject.has(projectId),
+  })) return false;
+  if (typeof ag?.agent?.continue !== "function") return false;
+  outputCapRetryUsedByProject.add(projectId);
+  outputCapRetryPendingByProject.set(projectId, true);
+  logger.warn(
+    "llm",
+    `[output-cap] sortie plafonnée refusée (${model?.provider ?? "?"}/${model?.id ?? "?"}) : réessai UNE fois sans le champ`,
+  );
+  return true;
+}
+
 
 // Écrit une entrée d'observabilité LLM (échec provider / reprise) via le
 // logger FICHIER : contrairement à console.log, elle survit et est greppable
@@ -848,6 +943,10 @@ When editing, respect each sub-project's folder. Each sub-project has its OWN gi
             normalizeLegacyDelegateToolNames(filterNonConversationalFromContext(messages)),
             activeTools,
           );
+          // Budget de SORTIE recalculé pour CETTE requête (le « reste » de la
+          // fenêtre change à chaque tour) — voir output-cap.ts.
+          const liveSession = session as any;
+          applyOutputCap(liveSession.model ?? liveSession.agent?.model, liveSession, projectId);
           return filterImagesForModel(await origConvertToLlm(contextualized));
         };
         console.log(`[PiSession] Image budget filter installed for project ${projectId}`);
@@ -975,6 +1074,18 @@ When editing, respect each sub-project's folder. Each sub-project has its OWN gi
             const providerName = getProviderDisplayName(msg.provider);
             if (providerName) msg.providerName = providerName;
           }
+          // Mémorisé pour le réessai « sans le champ » (voir planOutputCapRetry) :
+          // un tour en échec n'est pas la fin du run (le SDK poursuit : reprise,
+          // compaction), on tranche donc à agent_settled.
+          if (msg.stopReason === "error" && msg.errorMessage) {
+            lastAssistantErrorByProject.set(projectId, {
+              errorMessage: String(msg.errorMessage),
+              api: typeof msg.api === "string" ? msg.api : undefined,
+            });
+          } else if (msg.stopReason && msg.stopReason !== "error") {
+            // Tour réussi : plus rien à rattraper.
+            lastAssistantErrorByProject.delete(projectId);
+          }
         }
       } else if (event.type === "auto_retry_start" || event.type === "auto_retry_end") {
         // (C3) Reprises automatiques du SDK : planification (délai, cause) et
@@ -999,6 +1110,36 @@ When editing, respect each sub-project's folder. Each sub-project has its OWN gi
         // Clean up tool calls for this project
         for (const [id, tc] of activeToolCalls) {
           if (tc.projectId === projectId) activeToolCalls.delete(id);
+        }
+        // Réessai UNE fois sans le champ de sortie si le fournisseur a refusé le
+        // budget (« max_tokens > fenêtre − entrée »). Le run est terminé : on
+        // relance la boucle du SDK (agent.continue) — la prochaine requête part
+        // avec le champ OMIS (outputCapRetryPending, consommé par applyOutputCap).
+        const retryState = state?.session as any;
+        if (retryState && planOutputCapRetry(projectId, retryState)) {
+          Promise.resolve()
+            .then(async () => {
+              // ⚠️ `agent.continue()` REFUSE de repartir quand le dernier message
+              // est un message ASSISTANT (« Cannot continue from message role:
+              // assistant ») — et un tour en échec laisse précisément un message
+              // assistant (stopReason « error ») en fin de transcript. On le
+              // retire donc de la projection EN MÉMOIRE (il reste persisté et
+              // affiché à l'écran), comme le fait le SDK pour ses propres
+              // reprises (`_omitRecoveryAttempt`). Si la forme interne changeait,
+              // le `throw` est rattrapé plus bas : aucun réessai forcé.
+              const messages = retryState?.agent?.state?.messages;
+              if (Array.isArray(messages)) {
+                const last = messages[messages.length - 1];
+                if (last && last.role === "assistant" && last.stopReason === "error") messages.pop();
+              }
+              await retryState.agent.continue();
+            })
+            .catch((e: any) => {
+              outputCapRetryPendingByProject.delete(projectId);
+              console.warn(`[output-cap] réessai sans budget de sortie impossible (${projectId}): ${e?.message || e}`);
+            });
+        } else {
+          outputCapRetryPendingByProject.delete(projectId);
         }
         emitSessionUpdate(projectId);
       } else if (event.type === "agent_end") {
@@ -1485,6 +1626,12 @@ export async function sendPrompt(
   // un ancien abort utilisateur étiquetterait à tort une interruption interne
   // ultérieure.
   state.harnessAborted = false;
+
+  // Nouveau tour utilisateur : le réessai « sans budget de sortie » est de
+  // nouveau disponible (UN seul par tour) et aucun n'est en attente.
+  outputCapRetryUsedByProject.delete(projectId);
+  outputCapRetryPendingByProject.delete(projectId);
+  lastAssistantErrorByProject.delete(projectId);
 
   // ── Routage au niveau MESSAGE (niveau a) ──
   // Précédence : le routage n'agit QUE si le kill switch global ET la config

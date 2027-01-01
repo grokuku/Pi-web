@@ -78,6 +78,8 @@ export const ERROR_CODE_KEYS: Record<string, string> = {
   SETTINGS_BUILDFARM_DOSSIER_INVALID: "error.server.settings.buildfarmDossierInvalid",
   SETTINGS_BUILDFARM_EXCLUSIONS_INVALID: "error.server.settings.buildfarmExclusionsInvalid",
   SETTINGS_BUILDFARM_TIMEOUT_INVALID: "error.server.settings.buildfarmTimeoutInvalid",
+  SETTINGS_OUTPUT_MARGIN_INVALID: "error.server.settings.outputMarginInvalid",
+  SETTINGS_OUTPUT_MARGIN_OUT_OF_RANGE: "error.server.settings.outputMarginOutOfRange",
   SETTINGS_BUILDFARM_STEP_TIMEOUT_INVALID: "error.server.settings.buildfarmStepTimeoutInvalid",
   SETTINGS_PROVIDER_MODEL_REQUIRED: "error.server.settings.providerModelRequired",
   SETTINGS_PROJECT_ID_REQUIRED: "error.server.settings.projectIdRequired",

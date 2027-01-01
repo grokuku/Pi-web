@@ -685,4 +685,64 @@ router.put("/concurrency", async (req: Request, res: Response) => {
   }
 });
 
+// ── Marge de SORTIE (plafond « sortie ≤ fenêtre − entrée ») ──
+//
+// Réglage GLOBAL de la marge retirée de la fenêtre avant de plafonner le budget
+// de sortie d'un modèle (voir pi/output-cap.ts). `null` = marge AUTOMATIQUE
+// (`clamp(1 % de la fenêtre, 1 024, 4 096)`). Contrat d'erreur : texte ANGLAIS
+// + `code` stable `SETTINGS_OUTPUT_MARGIN_*`.
+
+router.get("/output-margin", async (_req: Request, res: Response) => {
+  try {
+    const { loadModelLibrary } = await import("../pi/model-library.js");
+    const { MARGE_MAX, MARGE_MIN, MARGE_REGLAGE_MAX, margeAutomatique } = await import("../pi/output-cap.js");
+    const value = loadModelLibrary().sortieMarge;
+    res.json({
+      margin: typeof value === "number" ? value : null,
+      autoMin: MARGE_MIN,
+      autoMax: MARGE_MAX,
+      min: 0,
+      max: MARGE_REGLAGE_MAX,
+      // Exemples affichés dans l'interface (fenêtres 128 k / 256 k / 1 M).
+      autoFor: {
+        "131072": margeAutomatique(131_072),
+        "262144": margeAutomatique(262_144),
+        "1048576": margeAutomatique(1_048_576),
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.put("/output-margin", async (req: Request, res: Response) => {
+  try {
+    const { saveModelLibrary, loadModelLibrary } = await import("../pi/model-library.js");
+    const { MARGE_REGLAGE_MAX } = await import("../pi/output-cap.js");
+    const raw = (req.body ?? {}).margin;
+    // `null` (ou clé absente) = retour à la marge AUTOMATIQUE.
+    if (raw !== null && raw !== undefined) {
+      if (typeof raw !== "number" || !Number.isFinite(raw) || !Number.isInteger(raw)) {
+        return res.status(400).json({
+          error: "margin must be an integer number of tokens (or null for automatic)",
+          code: "SETTINGS_OUTPUT_MARGIN_INVALID",
+        });
+      }
+      if (raw < 0 || raw > MARGE_REGLAGE_MAX) {
+        return res.status(400).json({
+          error: `margin must be between 0 and ${MARGE_REGLAGE_MAX} tokens`,
+          code: "SETTINGS_OUTPUT_MARGIN_OUT_OF_RANGE",
+        });
+      }
+    }
+    const library = loadModelLibrary();
+    if (raw === null || raw === undefined) delete library.sortieMarge;
+    else library.sortieMarge = raw;
+    saveModelLibrary(library);
+    res.json({ margin: library.sortieMarge ?? null });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 export default router;

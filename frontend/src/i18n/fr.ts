@@ -313,6 +313,8 @@ export const fr = {
         concurrencyQueueTimeoutInvalid: "queueTimeoutMs doit être un entier compris entre 5000 et 43200000.",
         concurrencyStreamSilenceInvalid: "streamSilenceTimeoutMs doit valoir 0 (illimité) ou un entier compris entre 30000 et 86400000.",
         concurrencyAgentTimeoutInvalid: "agentHardTimeoutMs doit être un entier compris entre 0 et 86400000.",
+        outputMarginInvalid: "La marge de sortie doit être un nombre entier de tokens (ou vide pour l'automatique).",
+        outputMarginOutOfRange: "La marge de sortie doit être comprise entre 0 et 65536 tokens.",
       },
       images: {
         urlRequired: "L'URL du serveur ComfyUI n'est pas configurée.",
@@ -680,6 +682,17 @@ export const fr = {
         statsLlm: (used: number, max: number, queue: number) =>
           `☎️ LLM (défaut global) : ${used}/${max} utilisé${queue > 0 ? ` · ${queue} en attente` : ""}`,
         saveError: "Échec de l'enregistrement de la concurrence",
+      },
+      // ── Plafond de SORTIE : « sortie ≤ fenêtre − entrée », recalculé à chaque
+      // requête (voir backend/src/pi/output-cap.ts).
+      outputCap: {
+        title: "PLAFOND DE SORTIE",
+        description: "Borne le budget de tokens en sortie d'un modèle à ce qu'il reste de sa fenêtre de contexte (fenêtre − entrée − marge), recalculé à chaque requête.",
+        margin: "Marge de sécurité (tokens)",
+        marginAuto: "Automatique",
+        marginHint: "Marge retirée de la fenêtre avant de borner la sortie. Vide = automatique : 1 % de la fenêtre, borné entre 1 024 et 4 096 (128 k → 1 311 · 256 k → 2 622 · 1 M → 4 096).",
+        save: "ENREGISTRER",
+        saveError: "Échec de l'enregistrement de la marge de sortie",
       },
       // ── Libry (Lot B) : Pi-Web est CLIENT du service libraire Libry.
       // URL + clé API (la clé n'est jamais réaffichée) et interrupteur
@@ -1445,6 +1458,22 @@ export const fr = {
     contextWindow: "Fenêtre de contexte",
     ctx: "Ctx :",
     maxOut: "Sortie max :",
+    // Indication du PLAFOND DE SORTIE affichée sous la case « sortie max ».
+    // Les valeurs viennent du serveur (backend/src/pi/output-cap.ts).
+    outputCap: {
+      title: "PLAFOND DE SORTIE",
+      window: (n: string) => `Fenêtre de contexte : ${n}`,
+      marginAuto: (n: string) => `Marge automatique : ${n}`,
+      marginSet: (n: string) => `Marge réglée : ${n}`,
+      cap: (n: string) => `Plafond (fenêtre − marge, entrée vide) : ${n}`,
+      effective: (n: string) => `Maximum effectif : ${n}`,
+      clamped: (n: string) => `plafonné à ${n}`,
+      windowUnknown: "Fenêtre inconnue — pas de plafond",
+      noMax: "Aucune sortie max déclarée (le fournisseur décide)",
+      perRequest: "La limite réelle change à chaque requête : fenêtre − ce que la conversation occupe déjà.",
+      marginLink: "Marge réglable dans Réglages → Général → ⤒ PLAFOND DE SORTIE",
+      marginLinkButton: "Régler la marge de sortie →",
+    },
     saveInline: "Enregistrer",
     cancelInline: "Annuler",
     hint: "★ = modèle par défaut · 👁️ vision · 🧠 raisonnement · ✎ modifier contexte/jetons max",

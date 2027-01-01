@@ -25,6 +25,7 @@ import {
   type RegisteredModel,
 } from "../pi/model-library.js";
 import { loadProviders, inferVision, inferContextWindow } from "../pi/providers.js";
+import { indicationPlafond } from "../pi/output-cap.js";
 import { planRoutingCopy } from "../pi/routing-copy.js";
 import { isRoutingEnabled } from "../pi/routing.js";
 import { getAllProjects } from "../projects/manager.js";
@@ -63,6 +64,35 @@ router.get("/", (_req: Request, res: Response) => {
   try {
     const library = loadModelLibrary();
     res.json(library);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── GET indication du PLAFOND DE SORTIE d'un modèle ───
+//
+// Ce que l'interface affiche À CÔTÉ de la case « max tokens » d'un modèle :
+// fenêtre de contexte, marge, plafond (`fenêtre − marge`), maximum effectif
+// (`min(saisi, plafond)`) et l'info « plafonné ». Le calcul est DÉLÉGUÉ à
+// `pi/output-cap.ts` (source unique de la formule : celle du clamp par requête) —
+// l'interface ne le réimplémente jamais. Pure lecture du réglage global
+// `sortieMarge` : rien n'est écrit.
+//   - `contextWindow` absent/invalide → fenêtre INCONNUE (pas de plafond, aucun
+//     chiffre inventé) ;
+//   - `maxTokens` absent/invalide → pas de maximum effectif.
+router.get("/output-cap", (req: Request, res: Response) => {
+  try {
+    const library = loadModelLibrary();
+    const tokens = (value: unknown): number | null => {
+      const raw = Array.isArray(value) ? value[0] : value;
+      const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+    };
+    res.json(indicationPlafond({
+      fenetre: tokens(req.query?.contextWindow),
+      maxTokens: tokens(req.query?.maxTokens),
+      margeReglee: typeof library.sortieMarge === "number" ? library.sortieMarge : null,
+    }));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
